@@ -1,10 +1,16 @@
 # Gameserver Ops Agent
 
-Minimal ASA server operations scaffold.
+## What this is
 
-## ASA v0 Workflow
+gameserver-ops-agent is a deterministic CLI-based ops system for dedicated game servers.
 
-ASA v0 does one thing: read one local ASA profile and operate a local Windows server with a small, deterministic command flow.
+It provisions, runs, validates, and controls servers through a fixed execution loop:
+
+install → start → validate → control → observe → interpret → persist → timeline
+
+It currently supports ARK: Survival Ascended (ASA) on Windows as the first real-world target.
+
+## Current Capabilities (v3)
 
 ```powershell
 python -m asa_ops install asa-local
@@ -12,42 +18,51 @@ python -m asa_ops doctor asa-local
 python -m asa_ops generate asa-local
 python -m asa_ops start asa-local
 python -m asa_ops status asa-local
+python -m asa_ops logs asa-local
 python -m asa_ops health asa-local
 python -m asa_ops timeline asa-local
-python -m asa_ops logs asa-local
 python -m asa_ops stop asa-local
 ```
 
 - `install` creates the install directory and runs the configured SteamCMD executable.
-- `doctor` validates the local ASA install path.
-- `generate` writes the start script.
+- `doctor` validates the local ASA install path and expected binary.
+- `generate` writes a deterministic PowerShell start script.
 - `start` launches ASA and records a PID.
-- `status` checks the tracked process.
-- `health` reads ASA startup log signals and reports READY / STARTING / NOT READY.
-- When `health` reports READY, it appends a minimal `server_ready` event.
-- `timeline` prints emitted events for the profile.
+- `status` checks whether the tracked process is alive.
 - `logs` reads the expected ASA log file.
+- `health` reads ASA startup log signals and reports READY / STARTING / NOT READY.
+- `timeline` prints emitted events for the profile.
 - `stop` stops the tracked process.
 
 The default profile lives at `server_profiles/asa-local.yaml`.
 
 Generated files are written under `.generated/<profile_id>/`.
 
-READY events are appended to `.generated/<profile_id>/events.jsonl`.
+## State over Time (minimal)
 
-## Current v0 Boundaries
+- `health` detects server readiness from ASA log signals.
+- READY emits a `server_ready` event.
+- Events are stored in `.generated/<profile_id>/events.jsonl`.
+- `timeline` renders those events as timestamp + event name.
 
-- No SteamCMD download automation yet
-- No health history or monitoring loop yet
-- No config settings beyond minimal launch
+## Verified Runs
+
+- Real ASA installation via SteamCMD
+- Real server start/stop cycles
+- Real log-based health detection
+- Real event emission and timeline output
+
+## Boundaries
+
+This is intentional:
+
 - No database
 - No plugins
-- No snapshots / rich timeline rendering / State over Time queries
-- No AI agent behavior
-
-## Verified
-
-Unit tests cover install preflight, install directory creation, generate determinism, preflight, doctor, PID tracking, status, health detection, READY event emission, and log path handling.
+- No UI
+- No multi-server orchestration
+- No AI agent layer
+- No complex log parsing
+- No background monitoring
 
 ## Commands
 
@@ -56,18 +71,15 @@ Unit tests cover install preflight, install directory creation, generate determi
 - `generate <profile_id>` creates a minimal PowerShell start script.
 - `start <profile_id>` generates the script if needed and starts the server.
 - `status <profile_id>` checks whether the tracked server process is still running.
+- `logs <profile_id>` prints the last 80 lines from `ShooterGame\Saved\Logs\ShooterGame.log`.
 - `health <profile_id>` checks fixed ASA log startup signals and reports readiness.
 - `timeline <profile_id>` prints timestamp and event name from `events.jsonl`.
-- `logs <profile_id>` prints the last 80 lines from `ShooterGame\Saved\Logs\ShooterGame.log`.
 - `stop <profile_id>` stops the server process recorded in `process.json`.
 
-## Roadmap
+## Roadmap (next steps)
 
-1. Minimal ASA local start workflow
-2. Config generation
-3. Log inspection
-4. Health check
-5. State over Time
-6. Database
-7. Plugins
-8. Agent layer
+- Event hygiene (dedup / start-stop events)
+- Basic health transitions
+- Multi-profile support
+- Optional persistence layer later
+- Agent layer much later
