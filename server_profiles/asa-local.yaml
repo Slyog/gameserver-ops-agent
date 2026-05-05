@@ -1,0 +1,13 @@
+id: asa-local
+game: asa
+map: TheIsland_WP
+server_name: My ASA Test Server
+max_players: 10
+ports:
+  game: 7777
+  query: 27015
+passwords:
+  admin: changeme
+runtime:
+  type: local_windows
+  install_dir: C:\asa-server

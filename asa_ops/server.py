@@ -1,0 +1,256 @@
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from .profile import ServerProfile
+
+
+GENERATED_ROOT = Path(".generated")
+
+
+def expected_binary_path(profile: ServerProfile) -> Path:
+    return profile.runtime.install_dir / "ShooterGame" / "Binaries" / "Win64" / "ArkAscendedServer.exe"
+
+
+def _generated_root(generated_root: Path | None = None) -> Path:
+    return generated_root if generated_root is not None else GENERATED_ROOT
+
+
+def generated_start_script_path(profile: ServerProfile, generated_root: Path | None = None) -> Path:
+    return _generated_root(generated_root) / profile.id / "start.ps1"
+
+
+def process_file_path(profile: ServerProfile, generated_root: Path | None = None) -> Path:
+    return _generated_root(generated_root) / profile.id / "process.json"
+
+
+def expected_log_dir(profile: ServerProfile) -> Path:
+    return profile.runtime.install_dir / "ShooterGame" / "Saved" / "Logs"
+
+
+def expected_log_file(profile: ServerProfile) -> Path:
+    return expected_log_dir(profile) / "ShooterGame.log"
+
+
+def doctor_profile(profile: ServerProfile, generated_root: Path | None = None) -> str:
+    lines = [
+        f"[doctor] profile={profile.id}",
+        "[ok] profile loaded",
+    ]
+
+    if str(profile.runtime.install_dir):
+        lines.append(f"[ok] runtime.install_dir configured: {profile.runtime.install_dir}")
+    else:
+        lines.append("[fail] runtime.install_dir is not configured")
+
+    binary_path = expected_binary_path(profile)
+    if binary_path.exists():
+        lines.append(f"[ok] binary found: {binary_path}")
+    else:
+        lines.append(f"[fail] missing binary: {binary_path}")
+
+    script_path = generated_start_script_path(profile, generated_root)
+    if script_path.exists():
+        lines.append(f"[ok] generated start script exists: {script_path}")
+    else:
+        lines.append(f"[fail] missing generated start script: {script_path}")
+
+    return "\n".join(lines)
+
+
+def preflight_start(profile: ServerProfile) -> None:
+    binary_path = expected_binary_path(profile)
+    if binary_path.exists():
+        return
+
+    raise RuntimeError(
+        "\n".join(
+            [
+                f"[start] profile={profile.id} -> preflight failed",
+                "missing binary:",
+                str(binary_path),
+                "",
+                "suggested fix:",
+                f"set runtime.install_dir in server_profiles/{profile.id}.yaml to the real ASA install directory",
+            ]
+        )
+    )
+
+
+def generate_start_script(profile: ServerProfile) -> Path:
+    run_dir = GENERATED_ROOT / profile.id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    script_path = generated_start_script_path(profile)
+    process_path = (run_dir / "process.json").resolve()
+    log_path = (run_dir / "server.log").resolve()
+    err_path = (run_dir / "server.err.log").resolve()
+    server_dir = profile.runtime.install_dir / "ShooterGame" / "Binaries" / "Win64"
+    launch_args = (
+        f"{profile.map}"
+        f"?SessionName={profile.server_name}"
+        f"?MaxPlayers={profile.max_players}"
+        f"?ServerAdminPassword={profile.passwords.admin}"
+        f" -port={profile.ports.game}"
+        f" -QueryPort={profile.ports.query}"
+    )
+
+    script_path.write_text(
+        "\n".join(
+            [
+                "$ErrorActionPreference = 'Stop'",
+                f"cd '{_ps_quote(str(server_dir))}'",
+                f"$arguments = '{_ps_quote(launch_args)}'",
+                f"$processPath = '{_ps_quote(str(process_path))}'",
+                f"$logPath = '{_ps_quote(str(log_path))}'",
+                f"$errPath = '{_ps_quote(str(err_path))}'",
+                "if (!(Test-Path '.\\ArkAscendedServer.exe')) { throw 'ASA server executable not found: .\\ArkAscendedServer.exe' }",
+                "# .\\ArkAscendedServer.exe $arguments",
+                "$process = Start-Process -FilePath '.\\ArkAscendedServer.exe' -ArgumentList $arguments -PassThru "
+                "-RedirectStandardOutput $logPath -RedirectStandardError $errPath",
+                "'{' | Set-Content -Path $processPath -Encoding ascii",
+                "'  \"pid\": ' + $process.Id | Add-Content -Path $processPath -Encoding ascii",
+                "'}' | Add-Content -Path $processPath -Encoding ascii",
+                'Write-Host "Started ASA server process $($process.Id)"',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    return script_path
+
+
+def start_server(profile: ServerProfile) -> str:
+    preflight_start(profile)
+    script_path = generate_start_script(profile)
+    result = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script_path),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"failed to start server: {detail}")
+    detail = result.stdout.strip()
+    pid = _extract_pid(detail)
+    if pid is not None:
+        _write_process_file(profile, pid)
+    if detail:
+        return f"[start] profile={profile.id} -> launching process\n{detail}"
+    return f"[start] profile={profile.id} -> launching process"
+
+
+def stop_server(profile: ServerProfile) -> str:
+    process_path = process_file_path(profile)
+    if not process_path.exists():
+        return f"[stop] profile={profile.id} -> no running process found"
+
+    pid = _read_process_pid(process_path)
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", f"Stop-Process -Id {pid} -ErrorAction Stop"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"failed to stop server {pid}: {detail}")
+
+    process_path.unlink()
+    return f"[stop] profile={profile.id} -> stopped process {pid}"
+
+
+def status_server(profile: ServerProfile) -> str:
+    process_path = process_file_path(profile)
+    if not process_path.exists():
+        return f"[status] profile={profile.id} -> no process tracked"
+
+    pid = _read_process_pid(process_path)
+    if _is_process_alive(pid):
+        return f"[status] profile={profile.id} -> running (pid={pid})"
+    return f"[status] profile={profile.id} -> not running (stale pid file)"
+
+
+def read_logs(profile: ServerProfile, lines: int = 80) -> str:
+    log_dir = expected_log_dir(profile)
+    if not log_dir.exists():
+        return "\n".join(
+            [
+                f"[logs] profile={profile.id} -> log directory not found",
+                "expected:",
+                str(log_dir),
+            ]
+        )
+
+    log_file = expected_log_file(profile)
+    if not log_file.exists():
+        return "\n".join(
+            [
+                f"[logs] profile={profile.id} -> log file not found",
+                "expected:",
+                str(log_file),
+            ]
+        )
+
+    return "\n".join(
+        [
+            f"[logs] profile={profile.id} -> showing last {lines} lines",
+            _tail(log_file, lines),
+        ]
+    )
+
+
+def _tail(path: Path, lines: int) -> str:
+    content = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return "\n".join(content[-lines:])
+
+
+def _extract_pid(output: str) -> int | None:
+    match = re.search(r"Started ASA server process (\d+)", output)
+    if match is None:
+        return None
+    return int(match.group(1))
+
+
+def _write_process_file(profile: ServerProfile, pid: int) -> None:
+    process_path = process_file_path(profile)
+    process_path.parent.mkdir(parents=True, exist_ok=True)
+    process_path.write_text(json.dumps({"pid": pid}, indent=2) + "\n", encoding="utf-8")
+
+
+def _read_process_pid(process_path: Path) -> int:
+    data = json.loads(process_path.read_text(encoding="utf-8"))
+    pid = data.get("pid")
+    if not isinstance(pid, int):
+        raise RuntimeError(f"invalid process file: {process_path}")
+    return pid
+
+
+def _is_process_alive(pid: int) -> bool:
+    result = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            f"if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ exit 0 }} else {{ exit 1 }}",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0
+
+
+def _ps_quote(value: str) -> str:
+    return value.replace("'", "''")

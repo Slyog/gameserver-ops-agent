@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from .profile import load_profile
+from .server import doctor_profile, generate_start_script, read_logs, start_server, status_server, stop_server
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="asa-ops")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    for command in ("generate", "start", "stop", "logs", "doctor", "status"):
+        command_parser = subparsers.add_parser(command)
+        command_parser.add_argument("profile_id")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "doctor":
+        profile_path = Path("server_profiles") / f"{args.profile_id}.yaml"
+        if not profile_path.exists():
+            parser.exit(1, f"[doctor] profile={args.profile_id}\n[fail] profile not found: {profile_path}\n")
+
+    try:
+        profile = load_profile(args.profile_id)
+        if args.command == "generate":
+            script_path = generate_start_script(profile)
+            print(f"[generate] profile={profile.id} -> wrote {script_path}")
+        elif args.command == "start":
+            print(start_server(profile))
+        elif args.command == "stop":
+            print(stop_server(profile))
+        elif args.command == "status":
+            print(status_server(profile))
+        elif args.command == "logs":
+            print(read_logs(profile))
+        elif args.command == "doctor":
+            print(doctor_profile(profile))
+        else:
+            parser.error(f"unknown command: {args.command}")
+    except ValueError as exc:
+        if args.command == "doctor":
+            parser.exit(1, f"[doctor] profile={args.profile_id}\n[fail] profile loaded: {exc}\n")
+        parser.exit(1, f"{exc}\n")
+    except RuntimeError as exc:
+        parser.exit(1, f"{exc}\n")
+
+    return 0

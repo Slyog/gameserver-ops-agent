@@ -1,0 +1,9 @@
+[project]
+name = "gameserver-ops-agent"
+version = "0.1.0"
+description = "Minimal ASA local server operations scaffold"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+asa-ops = "asa_ops.cli:main"

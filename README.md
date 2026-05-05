@@ -1,0 +1,61 @@
+# Gameserver Ops Agent
+
+Minimal ASA server operations scaffold.
+
+## ASA v0 Workflow
+
+ASA v0 does one thing: read one local ASA profile and operate a local Windows server with a small, deterministic command flow.
+
+```powershell
+python -m asa_ops doctor asa-local
+python -m asa_ops generate asa-local
+python -m asa_ops start asa-local
+python -m asa_ops status asa-local
+python -m asa_ops logs asa-local
+python -m asa_ops stop asa-local
+```
+
+- `doctor` validates the local ASA install path.
+- `generate` writes the start script.
+- `start` launches ASA and records a PID.
+- `status` checks the tracked process.
+- `logs` reads the expected ASA log file.
+- `stop` stops the tracked process.
+
+The default profile lives at `server_profiles/asa-local.yaml`.
+
+Generated files are written under `.generated/<profile_id>/`.
+
+## Current v0 Boundaries
+
+- No SteamCMD automation yet
+- No health interpretation yet
+- No config settings beyond minimal launch
+- No database
+- No plugins
+- No snapshots / timeline / State over Time
+- No AI agent behavior
+
+## Verified
+
+Unit tests cover generate determinism, preflight, doctor, PID tracking, status, and log path handling.
+
+## Commands
+
+- `doctor <profile_id>` checks the profile, configured install path, expected ASA binary, and generated start script.
+- `generate <profile_id>` creates a minimal PowerShell start script.
+- `start <profile_id>` generates the script if needed and starts the server.
+- `status <profile_id>` checks whether the tracked server process is still running.
+- `logs <profile_id>` prints the last 80 lines from `ShooterGame\Saved\Logs\ShooterGame.log`.
+- `stop <profile_id>` stops the server process recorded in `process.json`.
+
+## Roadmap
+
+1. Minimal ASA local start workflow
+2. Config generation
+3. Log inspection
+4. Health check
+5. State over Time
+6. Database
+7. Plugins
+8. Agent layer
