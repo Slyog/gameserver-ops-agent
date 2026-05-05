@@ -112,6 +112,35 @@ class MinimalV0Tests(TestCase):
             self.assertEqual(process_file.read_text(encoding="utf-8"), '{\n  "pid": 12345\n}\n')
             self.assertIn("[start] profile=asa-local -> launching process", output)
 
+    def test_start_emits_server_started_event(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa"
+            binary_dir = install_dir / "ShooterGame" / "Binaries" / "Win64"
+            binary_dir.mkdir(parents=True)
+            (binary_dir / "ArkAscendedServer.exe").write_text("", encoding="utf-8")
+            generated_root = Path(temp_dir) / "generated"
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir),
+            )
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.server.subprocess.run") as run:
+                    run.return_value = SimpleNamespace(
+                        returncode=0,
+                        stdout="Started ASA server process 12345\n",
+                        stderr="",
+                    )
+
+                    start_server(profile)
+
+                event_line = events_file_path(profile, generated_root).read_text(encoding="utf-8").strip()
+
+        event = json.loads(event_line)
+        self.assertEqual(event["event"], "server_started")
+        self.assertEqual(event["profile"], "asa-local")
+
     def test_stop_without_pid_file(self):
         profile = load_profile("asa-local")
         with TemporaryDirectory() as temp_dir:
@@ -121,6 +150,26 @@ class MinimalV0Tests(TestCase):
 
         self.assertEqual(output, "[stop] profile=asa-local -> no running process found")
         run.assert_not_called()
+
+    def test_stop_emits_server_stopped_event(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            process_file = generated_root / "asa-local" / "process.json"
+            process_file.parent.mkdir(parents=True)
+            process_file.write_text('{\n  "pid": 12345\n}\n', encoding="utf-8")
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.server.subprocess.run") as run:
+                    run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+                    output = stop_server(profile)
+
+                event_line = events_file_path(profile, generated_root).read_text(encoding="utf-8").strip()
+
+        event = json.loads(event_line)
+        self.assertEqual(output, "[stop] profile=asa-local -> stopped process 12345")
+        self.assertEqual(event["event"], "server_stopped")
+        self.assertEqual(event["profile"], "asa-local")
 
     def test_status_without_pid_file(self):
         profile = load_profile("asa-local")
@@ -306,6 +355,44 @@ class MinimalV0Tests(TestCase):
 
         self.assertEqual(output, "[health] profile=asa-local -> NOT READY")
         self.assertFalse(events_file_path(profile, generated_root).exists())
+
+    def test_health_ready_does_not_append_duplicate_ready_event(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa"
+            log_dir = install_dir / "ShooterGame" / "Saved" / "Logs"
+            log_dir.mkdir(parents=True)
+            (log_dir / "ShooterGame.log").write_text(
+                "\n".join(
+                    [
+                        "BattlEye successfully started.",
+                        'Server: "My ASA Test Server" has successfully started!',
+                        "Steam Subsystem initialized: Success",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            generated_root = Path(temp_dir) / "generated"
+            events_path = generated_root / "asa-local" / "events.jsonl"
+            events_path.parent.mkdir(parents=True)
+            events_path.write_text(
+                '{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-05T23:10:33.595552+00:00"}\n',
+                encoding="utf-8",
+            )
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir),
+            )
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                output = health_server(profile)
+                event_lines = events_path.read_text(encoding="utf-8").splitlines()
+
+        self.assertEqual(output, "[health] profile=asa-local -> READY")
+        self.assertEqual(
+            event_lines,
+            ['{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-05T23:10:33.595552+00:00"}'],
+        )
 
     def test_timeline_reports_missing_events_file(self):
         profile = load_profile("asa-local")

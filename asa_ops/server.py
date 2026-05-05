@@ -216,6 +216,7 @@ def start_server(profile: ServerProfile) -> str:
     pid = _extract_pid(detail)
     if pid is not None:
         _write_process_file(profile, pid)
+        _append_event(profile, "server_started")
     if detail:
         return f"[start] profile={profile.id} -> launching process\n{detail}"
     return f"[start] profile={profile.id} -> launching process"
@@ -238,6 +239,7 @@ def stop_server(profile: ServerProfile) -> str:
         raise RuntimeError(f"failed to stop server {pid}: {detail}")
 
     process_path.unlink()
+    _append_event(profile, "server_stopped")
     return f"[stop] profile={profile.id} -> stopped process {pid}"
 
 
@@ -322,15 +324,53 @@ def _health_status(profile: ServerProfile) -> str:
 
 
 def _append_ready_event(profile: ServerProfile) -> None:
+    if _last_event_name(profile) == "server_ready":
+        return
+    _append_event(profile, "server_ready")
+
+
+def _append_event(profile: ServerProfile, event_name: str) -> None:
     events_path = events_file_path(profile)
     events_path.parent.mkdir(parents=True, exist_ok=True)
     event = {
-        "event": "server_ready",
+        "event": event_name,
         "profile": profile.id,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
     with events_path.open("a", encoding="utf-8") as file:
         file.write(json.dumps(event, separators=(",", ":")) + "\n")
+
+
+def _last_event_name(profile: ServerProfile) -> str | None:
+    events_path = events_file_path(profile)
+    if not events_path.exists() or events_path.stat().st_size == 0:
+        return None
+
+    last_line = _read_last_line(events_path)
+    if not last_line:
+        return None
+    event = json.loads(last_line)
+    value = event.get("event")
+    if isinstance(value, str):
+        return value
+    return None
+
+
+def _read_last_line(path: Path) -> str:
+    with path.open("rb") as file:
+        file.seek(0, 2)
+        position = file.tell()
+        buffer = bytearray()
+        while position > 0:
+            position -= 1
+            file.seek(position)
+            char = file.read(1)
+            if char == b"\n" and buffer:
+                break
+            if char != b"\n":
+                buffer.extend(char)
+    buffer.reverse()
+    return buffer.decode("utf-8")
 
 
 def _tail(path: Path, lines: int) -> str:
