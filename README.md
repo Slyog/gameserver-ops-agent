@@ -12,6 +12,7 @@ python -m asa_ops doctor asa-local
 python -m asa_ops generate asa-local
 python -m asa_ops start asa-local
 python -m asa_ops status asa-local
+python -m asa_ops health asa-local
 python -m asa_ops logs asa-local
 python -m asa_ops stop asa-local
 ```
@@ -21,6 +22,7 @@ python -m asa_ops stop asa-local
 - `generate` writes the start script.
 - `start` launches ASA and records a PID.
 - `status` checks the tracked process.
+- `health` reads ASA startup log signals and reports READY / STARTING / NOT READY.
 - `logs` reads the expected ASA log file.
 - `stop` stops the tracked process.
 
@@ -31,7 +33,7 @@ Generated files are written under `.generated/<profile_id>/`.
 ## Current v0 Boundaries
 
 - No SteamCMD download automation yet
-- No health interpretation yet
+- No health history or monitoring loop yet
 - No config settings beyond minimal launch
 - No database
 - No plugins
@@ -40,7 +42,7 @@ Generated files are written under `.generated/<profile_id>/`.
 
 ## Verified
 
-Unit tests cover install preflight, install directory creation, generate determinism, preflight, doctor, PID tracking, status, and log path handling.
+Unit tests cover install preflight, install directory creation, generate determinism, preflight, doctor, PID tracking, status, health detection, and log path handling.
 
 ## Commands
 
@@ -49,6 +51,7 @@ Unit tests cover install preflight, install directory creation, generate determi
 - `generate <profile_id>` creates a minimal PowerShell start script.
 - `start <profile_id>` generates the script if needed and starts the server.
 - `status <profile_id>` checks whether the tracked server process is still running.
+- `health <profile_id>` checks fixed ASA log startup signals and reports readiness.
 - `logs <profile_id>` prints the last 80 lines from `ShooterGame\Saved\Logs\ShooterGame.log`.
 - `stop <profile_id>` stops the server process recorded in `process.json`.
 

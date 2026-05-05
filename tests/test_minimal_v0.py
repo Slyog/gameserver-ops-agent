@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from asa_ops.cli import main
 from asa_ops.profile import Runtime, load_profile
-from asa_ops.server import doctor_profile, generate_start_script, install_server, read_logs, start_server, status_server, stop_server
+from asa_ops.server import doctor_profile, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server
 
 
 class MinimalV0Tests(TestCase):
@@ -218,6 +218,62 @@ class MinimalV0Tests(TestCase):
         self.assertEqual(lines[1], "line 21")
         self.assertEqual(lines[-1], "line 100")
         self.assertEqual(len(lines), 81)
+
+    def test_health_reports_no_logs_available(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=Path(temp_dir) / "asa"),
+            )
+
+            output = health_server(profile)
+
+        self.assertEqual(output, "[health] profile=asa-local -> no logs available")
+
+    def test_health_reports_starting_for_partial_logs(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa"
+            log_dir = install_dir / "ShooterGame" / "Saved" / "Logs"
+            log_dir.mkdir(parents=True)
+            (log_dir / "ShooterGame.log").write_text(
+                "BattlEye successfully started.\n",
+                encoding="utf-8",
+            )
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir),
+            )
+
+            output = health_server(profile)
+
+        self.assertEqual(output, "[health] profile=asa-local -> STARTING")
+
+    def test_health_reports_ready_for_full_logs(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa"
+            log_dir = install_dir / "ShooterGame" / "Saved" / "Logs"
+            log_dir.mkdir(parents=True)
+            (log_dir / "ShooterGame.log").write_text(
+                "\n".join(
+                    [
+                        "BattlEye successfully started.",
+                        'Server: "My ASA Test Server" has successfully started!',
+                        "Steam Subsystem initialized: Success",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir),
+            )
+
+            output = health_server(profile)
+
+        self.assertEqual(output, "[health] profile=asa-local -> READY")
 
     def test_doctor_reports_missing_binary_and_start_script_without_writing(self):
         profile = load_profile("asa-local")

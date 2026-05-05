@@ -244,6 +244,60 @@ Verdict:
 
 SUCCESS
 
+## Run #7 - Health Detection
+
+Goal:
+
+Validate minimal health detection after a real ASA start.
+
+Steps:
+
+```powershell
+python -m asa_ops start asa-local
+python -m asa_ops status asa-local
+python -m asa_ops health asa-local
+python -m asa_ops logs asa-local
+python -m asa_ops stop asa-local
+```
+
+Expected:
+
+- `start` launches ASA and returns promptly.
+- `status` reports the tracked process as running.
+- `health` reports `READY` after startup log signals appear.
+- `logs` show the startup signals used by `health`.
+- `stop` stops the tracked process.
+
+Actual:
+
+- `start` launched process `21644`.
+- `status` reported process `21644` as running.
+- `health` reported `READY`.
+- `logs` included BattlEye success, server started, and Steam subsystem success.
+- `stop` stopped process `21644`.
+
+Important output:
+
+```text
+[start] profile=asa-local -> launching process
+Started ASA server process 21644
+[status] profile=asa-local -> running (pid=21644)
+[health] profile=asa-local -> READY
+[stop] profile=asa-local -> stopped process 21644
+```
+
+Health signals:
+
+```text
+[2026.05.05-23.03.08:376][  3]BattlEye successfully started.
+[2026.05.05-23.03.09:400][  3]Server: "My ASA Test Server" has successfully started!
+[2026.05.05-23.03.09:407][  3]Steam Subsystem initialized: Success
+```
+
+Verdict:
+
+SUCCESS
+
 ## Run #4
 
 Goal:

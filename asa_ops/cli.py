@@ -4,14 +4,14 @@ import argparse
 from pathlib import Path
 
 from .profile import load_profile
-from .server import doctor_profile, generate_start_script, install_server, read_logs, start_server, status_server, stop_server
+from .server import doctor_profile, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="asa-ops")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    for command in ("install", "generate", "start", "stop", "logs", "doctor", "status"):
+    for command in ("install", "generate", "start", "stop", "logs", "doctor", "status", "health"):
         command_parser = subparsers.add_parser(command)
         command_parser.add_argument("profile_id")
 
@@ -44,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
             print(status_server(profile))
         elif args.command == "logs":
             print(read_logs(profile))
+        elif args.command == "health":
+            print(health_server(profile))
         elif args.command == "doctor":
             print(doctor_profile(profile))
         else:

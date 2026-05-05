@@ -276,6 +276,25 @@ def read_logs(profile: ServerProfile, lines: int = 80) -> str:
     )
 
 
+def health_server(profile: ServerProfile) -> str:
+    log_file = expected_log_file(profile)
+    if not log_file.exists():
+        return f"[health] profile={profile.id} -> no logs available"
+
+    log_text = log_file.read_text(encoding="utf-8", errors="replace")
+    checks = [
+        " has successfully started!",
+        "Steam Subsystem initialized: Success",
+        "BattlEye successfully started.",
+    ]
+    matches = sum(1 for check in checks if check in log_text)
+    if matches == len(checks):
+        return f"[health] profile={profile.id} -> READY"
+    if matches > 0:
+        return f"[health] profile={profile.id} -> STARTING"
+    return f"[health] profile={profile.id} -> NOT READY"
+
+
 def _tail(path: Path, lines: int) -> str:
     content = path.read_text(encoding="utf-8", errors="replace").splitlines()
     return "\n".join(content[-lines:])
