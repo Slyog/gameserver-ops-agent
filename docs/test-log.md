@@ -244,6 +244,50 @@ Verdict:
 
 SUCCESS
 
+## Run #9 - Timeline
+
+Goal:
+
+Verify timeline shows emitted events.
+
+Steps:
+
+```powershell
+python -m asa_ops start asa-local
+python -m asa_ops health asa-local
+python -m asa_ops timeline asa-local
+python -m asa_ops stop asa-local
+```
+
+Expected:
+
+```text
+[timeline] profile=asa-local
+<timestamp> server_ready
+```
+
+Actual:
+
+- `start` launched process `5448`.
+- `health` returned `READY` and emitted a `server_ready` event.
+- `timeline` printed the emitted event.
+- `stop` stopped process `5448`.
+
+Important output:
+
+```text
+[start] profile=asa-local -> launching process
+Started ASA server process 5448
+[health] profile=asa-local -> READY
+[timeline] profile=asa-local
+2026-05-05T23:21:45.195788+00:00 server_ready
+[stop] profile=asa-local -> stopped process 5448
+```
+
+Verdict:
+
+SUCCESS
+
 ## Run #8 - Event emission
 
 Goal:

@@ -13,6 +13,7 @@ python -m asa_ops generate asa-local
 python -m asa_ops start asa-local
 python -m asa_ops status asa-local
 python -m asa_ops health asa-local
+python -m asa_ops timeline asa-local
 python -m asa_ops logs asa-local
 python -m asa_ops stop asa-local
 ```
@@ -24,6 +25,7 @@ python -m asa_ops stop asa-local
 - `status` checks the tracked process.
 - `health` reads ASA startup log signals and reports READY / STARTING / NOT READY.
 - When `health` reports READY, it appends a minimal `server_ready` event.
+- `timeline` prints emitted events for the profile.
 - `logs` reads the expected ASA log file.
 - `stop` stops the tracked process.
 
@@ -40,7 +42,7 @@ READY events are appended to `.generated/<profile_id>/events.jsonl`.
 - No config settings beyond minimal launch
 - No database
 - No plugins
-- No snapshots / timeline rendering / State over Time queries
+- No snapshots / rich timeline rendering / State over Time queries
 - No AI agent behavior
 
 ## Verified
@@ -55,6 +57,7 @@ Unit tests cover install preflight, install directory creation, generate determi
 - `start <profile_id>` generates the script if needed and starts the server.
 - `status <profile_id>` checks whether the tracked server process is still running.
 - `health <profile_id>` checks fixed ASA log startup signals and reports readiness.
+- `timeline <profile_id>` prints timestamp and event name from `events.jsonl`.
 - `logs <profile_id>` prints the last 80 lines from `ShooterGame\Saved\Logs\ShooterGame.log`.
 - `stop <profile_id>` stops the server process recorded in `process.json`.
 

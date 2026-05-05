@@ -290,6 +290,18 @@ def health_server(profile: ServerProfile) -> str:
     return f"[health] profile={profile.id} -> {status}"
 
 
+def timeline_server(profile: ServerProfile) -> str:
+    events_path = events_file_path(profile)
+    if not events_path.exists():
+        return f"[timeline] profile={profile.id} -> no events found"
+
+    lines = [f"[timeline] profile={profile.id}"]
+    for raw_line in events_path.read_text(encoding="utf-8").splitlines():
+        event = json.loads(raw_line)
+        lines.append(f"{event['timestamp']} {event['event']}")
+    return "\n".join(lines)
+
+
 def _health_status(profile: ServerProfile) -> str:
     log_file = expected_log_file(profile)
     if not log_file.exists():

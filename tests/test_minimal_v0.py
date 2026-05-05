@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from asa_ops.cli import main
 from asa_ops.profile import Runtime, load_profile
-from asa_ops.server import doctor_profile, events_file_path, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server
+from asa_ops.server import doctor_profile, events_file_path, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 
 
 class MinimalV0Tests(TestCase):
@@ -306,6 +306,36 @@ class MinimalV0Tests(TestCase):
 
         self.assertEqual(output, "[health] profile=asa-local -> NOT READY")
         self.assertFalse(events_file_path(profile, generated_root).exists())
+
+    def test_timeline_reports_missing_events_file(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                output = timeline_server(profile)
+
+        self.assertEqual(output, "[timeline] profile=asa-local -> no events found")
+
+    def test_timeline_prints_existing_events_file(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            events_path = generated_root / "asa-local" / "events.jsonl"
+            events_path.parent.mkdir(parents=True)
+            events_path.write_text(
+                '{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-05T23:10:33.595552+00:00"}\n',
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                output = timeline_server(profile)
+
+        self.assertEqual(
+            output,
+            "[timeline] profile=asa-local\n"
+            "2026-05-05T23:10:33.595552+00:00 server_ready",
+        )
 
     def test_doctor_reports_missing_binary_and_start_script_without_writing(self):
         profile = load_profile("asa-local")
