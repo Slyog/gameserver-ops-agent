@@ -51,3 +51,328 @@ failed to start server: cd : Der Pfad "C:\asa-server\ShooterGame\Binaries\Win64"
 Verdict:
 
 FAIL
+
+## Run #2
+
+Goal:
+
+Install ASA via SteamCMD using `asa_ops install`.
+
+Commands:
+
+```powershell
+python -m asa_ops install asa-local
+python -m asa_ops doctor asa-local
+python -m asa_ops generate asa-local
+python -m asa_ops start asa-local
+python -m asa_ops status asa-local
+python -m asa_ops logs asa-local
+```
+
+Expected:
+
+- `install` downloads or updates ASA server files through SteamCMD.
+- `doctor` reports the ASA binary exists.
+- `generate` writes `.generated\asa-local\start.ps1`.
+- `start` launches the ASA process.
+- `status` reports the tracked process is running.
+- `logs` finds the expected ASA log directory and log file.
+
+Actual:
+
+- SteamCMD was installed locally at `C:\steamcmd\steamcmd.exe`.
+- `install` created or reused `C:\asa-server`.
+- SteamCMD failed to install app `2430930` with `Missing configuration`.
+- `doctor` still reports the ASA server binary is missing.
+- `generate` wrote `.generated\asa-local\start.ps1`.
+- `start` failed during preflight before launching because the binary is missing.
+- `status` reports no tracked process.
+- `logs` reports the ASA log directory is missing.
+
+Important output:
+
+```text
+[install] profile=asa-local -> steamcmd failed
+Steam Console Client (c) Valve Corporation - version 1778007485
+Loading Steam API...OK
+Connecting anonymously to Steam Public...OK
+Waiting for client config...OK
+Waiting for user info...OK
+ERROR! Failed to install app '2430930' (Missing configuration)
+```
+
+```text
+[doctor] profile=asa-local
+[ok] profile loaded
+[ok] runtime.install_dir configured: C:\asa-server
+[fail] missing binary: C:\asa-server\ShooterGame\Binaries\Win64\ArkAscendedServer.exe
+[ok] generated start script exists: .generated\asa-local\start.ps1
+```
+
+```text
+[generate] profile=asa-local -> wrote .generated\asa-local\start.ps1
+```
+
+```text
+[start] profile=asa-local -> preflight failed
+missing binary:
+C:\asa-server\ShooterGame\Binaries\Win64\ArkAscendedServer.exe
+
+suggested fix:
+set runtime.install_dir in server_profiles/asa-local.yaml to the real ASA install directory
+```
+
+```text
+[status] profile=asa-local -> no process tracked
+```
+
+```text
+[logs] profile=asa-local -> log directory not found
+expected:
+C:\asa-server\ShooterGame\Saved\Logs
+```
+
+Result:
+
+FAIL
+
+## Run #3
+
+Goal:
+
+Verify SteamCMD metadata and retry ASA install after the first `Missing configuration` failure.
+
+Commands:
+
+```powershell
+C:\steamcmd\steamcmd.exe +login anonymous +app_info_update 1 +app_info_print 2430930 +quit
+C:\steamcmd\steamcmd.exe +force_install_dir C:\asa-server +login anonymous +app_update 2430930 validate +quit
+python -m asa_ops doctor asa-local
+```
+
+Expected:
+
+- SteamCMD can print app metadata for `2430930`.
+- A clean `app_update 2430930 validate` retry succeeds.
+- `doctor` finds `ArkAscendedServer.exe`.
+
+Actual:
+
+- `app_info_print 2430930` exited with code `0`.
+- Steam app metadata identifies `2430930` as `ARK: Survival Ascended Dedicated Server`.
+- Steam app metadata lists the Windows executable as `\ShooterGame\Binaries\Win64\ArkAscendedServer.exe`.
+- The clean `app_update 2430930 validate` retry exited with code `0`.
+- SteamCMD printed `Success! App '2430930' fully installed.`
+- `doctor` found the expected ASA server binary.
+
+Important output:
+
+```text
+AppID : 2430930
+"name"        "ARK: Survival Ascended Dedicated Server"
+"executable"        "\ShooterGame\Binaries\Win64\ArkAscendedServer.exe"
+```
+
+```text
+Success! App '2430930' fully installed.
+```
+
+```text
+[doctor] profile=asa-local
+[ok] profile loaded
+[ok] runtime.install_dir configured: C:\asa-server
+[ok] binary found: C:\asa-server\ShooterGame\Binaries\Win64\ArkAscendedServer.exe
+[ok] generated start script exists: .generated\asa-local\start.ps1
+```
+
+Result:
+
+SUCCESS
+
+## Run #6
+
+Goal:
+
+Full clean restart cycle.
+
+Steps:
+
+```powershell
+python -m asa_ops stop asa-local
+python -m asa_ops start asa-local
+python -m asa_ops status asa-local
+python -m asa_ops logs asa-local
+```
+
+Expected:
+
+- `stop` stops the currently tracked ASA process.
+- `start` launches ASA again and returns promptly.
+- `status` reports the newly tracked process as running.
+- `logs` shows the expected ASA startup lines.
+
+Actual:
+
+- `stop` stopped process `26472`.
+- `start` launched process `23232` and returned promptly.
+- `process.json` contains PID `23232`.
+- `status` reports process `23232` is running.
+- `logs` show BattlEye startup, full server name, and Steam subsystem success.
+
+Important output:
+
+```text
+[stop] profile=asa-local -> stopped process 26472
+[start] profile=asa-local -> launching process
+Started ASA server process 23232
+[status] profile=asa-local -> running (pid=23232)
+```
+
+```json
+{
+  "pid": 23232
+}
+```
+
+```text
+[2026.05.05-22.49.29:856][  3]BattlEye successfully started.
+[2026.05.05-22.49.30:884][  3]Server: "My ASA Test Server" has successfully started!
+[2026.05.05-22.49.30:891][  3]Steam Subsystem initialized: Success
+```
+
+Verdict:
+
+SUCCESS
+
+## Run #4
+
+Goal:
+
+Start real ASA server through generated `start.ps1`.
+
+Commands:
+
+```powershell
+python -m asa_ops generate asa-local
+python -m asa_ops start asa-local
+python -m asa_ops status asa-local
+python -m asa_ops logs asa-local
+```
+
+Expected:
+
+- `generate` writes `.generated\asa-local\start.ps1`.
+- `start` launches the ASA process.
+- `status` reports the tracked process is running.
+- `logs` finds `ShooterGame\Saved\Logs\ShooterGame.log`.
+
+Actual:
+
+- `generate` wrote `.generated\asa-local\start.ps1`.
+- `start` did launch `ArkAscendedServer.exe`, but the CLI command did not return before the 124 second command timeout.
+- `.generated\asa-local\process.json` was created with PID `20644`.
+- `status` reports the tracked process is running.
+- `ShooterGame\Saved\Logs` exists.
+- `ShooterGame.log` exists.
+- Logs show BattlEye started successfully.
+- Logs show Steam subsystem initialized successfully.
+- Logs show full startup completed in `41.06 seconds`.
+- No port, admin password, missing runtime, or BattlEye crash was observed in the captured log output.
+
+Important output:
+
+```text
+[generate] profile=asa-local -> wrote .generated\asa-local\start.ps1
+```
+
+```text
+command timed out after 124065 milliseconds
+```
+
+```json
+{
+  "pid": 20644
+}
+```
+
+```text
+[status] profile=asa-local -> running (pid=20644)
+```
+
+```text
+[logs] profile=asa-local -> showing last 80 lines
+[2026.05.05-22.37.20:502][  8]Server Initializing with BattlEye Anti-Cheat Protection. If you do not wish to use BattlEye, please launch with -NoBattlEye
+[2026.05.05-22.37.20:509][  8]BattlEye successfully started.
+[2026.05.05-22.37.21:533][  8]Server: "My" has successfully started!
+[2026.05.05-22.37.21:541][  8]Steam Subsystem initialized: Success
+[2026.05.05-22.37.54:407][  8]Commandline:  TheIsland_WP?SessionName=My ASA Test Server?MaxPlayers=10?ServerAdminPassword=changeme -port=7777 -QueryPort=27015
+[2026.05.05-22.37.54:407][  8]Full Startup: 41.06 seconds
+```
+
+Notes:
+
+- The process is alive, but the `start` CLI behavior is not clean yet because the command timed out instead of returning promptly.
+- The log line `Server: "My" has successfully started!` may indicate the unquoted spaced server name is being interpreted only up to the first word. This needs verification before changing launch arguments.
+
+Result:
+
+PARTIAL
+
+## Run #5
+
+Goal:
+
+Verify start timeout fix and quoted `SessionName` fix.
+
+Commands:
+
+```powershell
+python -m asa_ops stop asa-local
+python -m asa_ops generate asa-local
+python -m asa_ops start asa-local
+python -m asa_ops status asa-local
+python -m asa_ops logs asa-local
+```
+
+Expected:
+
+- `stop` stops the previous tracked process.
+- `generate` writes an updated `start.ps1`.
+- `start` returns promptly after launching ASA.
+- `status` reports the tracked process is running.
+- `logs` show the full server name with spaces.
+
+Actual:
+
+- Previous process `15628` was stopped.
+- `generate` wrote `.generated\asa-local\start.ps1`.
+- `start` returned promptly and started process `26472`.
+- `status` reports process `26472` is running.
+- `logs` show BattlEye and Steam subsystem startup.
+- `logs` show the full server name: `My ASA Test Server`.
+
+Important output:
+
+```text
+[stop] profile=asa-local -> stopped process 15628
+[generate] profile=asa-local -> wrote .generated\asa-local\start.ps1
+[start] profile=asa-local -> launching process
+Started ASA server process 26472
+[status] profile=asa-local -> running (pid=26472)
+```
+
+```text
+[2026.05.05-22.43.38:892][  5]Server: "My ASA Test Server" has successfully started!
+[2026.05.05-22.43.38:895][  5]Steam Subsystem initialized: Success
+```
+
+Generated start script:
+
+```powershell
+$arguments = 'TheIsland_WP?SessionName="My ASA Test Server"?MaxPlayers=10?ServerAdminPassword=changeme -port=7777 -QueryPort=27015'
+$process = Start-Process -FilePath '.\ArkAscendedServer.exe' -ArgumentList $arguments -PassThru -WindowStyle Hidden
+```
+
+Result:
+
+SUCCESS

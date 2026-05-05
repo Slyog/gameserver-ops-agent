@@ -11,3 +11,4 @@ passwords:
 runtime:
   type: local_windows
   install_dir: C:\asa-server
+  steamcmd_path: C:\steamcmd\steamcmd.exe

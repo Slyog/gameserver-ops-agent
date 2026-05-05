@@ -15,6 +15,76 @@ def expected_binary_path(profile: ServerProfile) -> Path:
     return profile.runtime.install_dir / "ShooterGame" / "Binaries" / "Win64" / "ArkAscendedServer.exe"
 
 
+def install_server(profile: ServerProfile, announce: bool = False) -> str:
+    profile.runtime.install_dir.mkdir(parents=True, exist_ok=True)
+
+    steamcmd_path = profile.runtime.steamcmd_path
+    if not steamcmd_path.exists():
+        raise RuntimeError(
+            "\n".join(
+                [
+                    f"[install] profile={profile.id} -> preflight failed",
+                    "missing steamcmd:",
+                    str(steamcmd_path),
+                    "",
+                    "suggested fix:",
+                    f"download SteamCMD for Windows and set runtime.steamcmd_path in server_profiles/{profile.id}.yaml",
+                ]
+            )
+        )
+
+    command = _steamcmd_install_command(profile)
+    command_output = "\n".join(
+        [
+            f"[install] profile={profile.id} -> running steamcmd",
+            _format_command(command),
+        ]
+    )
+    if announce:
+        print(command_output)
+
+    result = subprocess.run(
+        command,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    output = "\n".join(part for part in [result.stdout.strip(), result.stderr.strip()] if part)
+    if result.returncode != 0:
+        lines = [
+            command_output,
+            f"[install] profile={profile.id} -> steamcmd failed",
+            f"exit_code={result.returncode}",
+        ]
+        if output:
+            lines.append(output)
+        raise RuntimeError("\n".join(lines))
+
+    binary_path = expected_binary_path(profile)
+    status = (
+        "\n".join(
+            [
+                f"[install] profile={profile.id} -> installed",
+                "binary:",
+                str(binary_path),
+            ]
+        )
+        if binary_path.exists()
+        else "\n".join(
+            [
+                f"[install] profile={profile.id} -> install finished but binary missing",
+                "expected:",
+                str(binary_path),
+            ]
+        )
+    )
+    lines = [] if announce else [command_output]
+    if output:
+        lines.append(output)
+    lines.append(status)
+    return "\n".join(lines)
+
+
 def _generated_root(generated_root: Path | None = None) -> Path:
     return generated_root if generated_root is not None else GENERATED_ROOT
 
@@ -86,12 +156,10 @@ def generate_start_script(profile: ServerProfile) -> Path:
 
     script_path = generated_start_script_path(profile)
     process_path = (run_dir / "process.json").resolve()
-    log_path = (run_dir / "server.log").resolve()
-    err_path = (run_dir / "server.err.log").resolve()
     server_dir = profile.runtime.install_dir / "ShooterGame" / "Binaries" / "Win64"
     launch_args = (
         f"{profile.map}"
-        f"?SessionName={profile.server_name}"
+        f'?SessionName="{profile.server_name}"'
         f"?MaxPlayers={profile.max_players}"
         f"?ServerAdminPassword={profile.passwords.admin}"
         f" -port={profile.ports.game}"
@@ -105,12 +173,9 @@ def generate_start_script(profile: ServerProfile) -> Path:
                 f"cd '{_ps_quote(str(server_dir))}'",
                 f"$arguments = '{_ps_quote(launch_args)}'",
                 f"$processPath = '{_ps_quote(str(process_path))}'",
-                f"$logPath = '{_ps_quote(str(log_path))}'",
-                f"$errPath = '{_ps_quote(str(err_path))}'",
                 "if (!(Test-Path '.\\ArkAscendedServer.exe')) { throw 'ASA server executable not found: .\\ArkAscendedServer.exe' }",
                 "# .\\ArkAscendedServer.exe $arguments",
-                "$process = Start-Process -FilePath '.\\ArkAscendedServer.exe' -ArgumentList $arguments -PassThru "
-                "-RedirectStandardOutput $logPath -RedirectStandardError $errPath",
+                "$process = Start-Process -FilePath '.\\ArkAscendedServer.exe' -ArgumentList $arguments -PassThru -WindowStyle Hidden",
                 "'{' | Set-Content -Path $processPath -Encoding ascii",
                 "'  \"pid\": ' + $process.Id | Add-Content -Path $processPath -Encoding ascii",
                 "'}' | Add-Content -Path $processPath -Encoding ascii",
@@ -250,6 +315,24 @@ def _is_process_alive(pid: int) -> bool:
         text=True,
     )
     return result.returncode == 0
+
+
+def _steamcmd_install_command(profile: ServerProfile) -> list[str]:
+    return [
+        str(profile.runtime.steamcmd_path),
+        "+force_install_dir",
+        str(profile.runtime.install_dir),
+        "+login",
+        "anonymous",
+        "+app_update",
+        "2430930",
+        "validate",
+        "+quit",
+    ]
+
+
+def _format_command(command: list[str]) -> str:
+    return " ".join(command)
 
 
 def _ps_quote(value: str) -> str:

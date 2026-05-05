@@ -19,6 +19,7 @@ class Passwords:
 class Runtime:
     type: str
     install_dir: Path
+    steamcmd_path: Path
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ def load_profile(profile_id: str, profiles_dir: Path = Path("server_profiles")) 
         runtime=Runtime(
             type=_required_str(runtime, "type"),
             install_dir=Path(_required_str(runtime, "install_dir")),
+            steamcmd_path=Path(_required_str(runtime, "steamcmd_path")),
         ),
     )
 

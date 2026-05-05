@@ -7,6 +7,7 @@ Minimal ASA server operations scaffold.
 ASA v0 does one thing: read one local ASA profile and operate a local Windows server with a small, deterministic command flow.
 
 ```powershell
+python -m asa_ops install asa-local
 python -m asa_ops doctor asa-local
 python -m asa_ops generate asa-local
 python -m asa_ops start asa-local
@@ -15,6 +16,7 @@ python -m asa_ops logs asa-local
 python -m asa_ops stop asa-local
 ```
 
+- `install` creates the install directory and runs the configured SteamCMD executable.
 - `doctor` validates the local ASA install path.
 - `generate` writes the start script.
 - `start` launches ASA and records a PID.
@@ -28,7 +30,7 @@ Generated files are written under `.generated/<profile_id>/`.
 
 ## Current v0 Boundaries
 
-- No SteamCMD automation yet
+- No SteamCMD download automation yet
 - No health interpretation yet
 - No config settings beyond minimal launch
 - No database
@@ -38,10 +40,11 @@ Generated files are written under `.generated/<profile_id>/`.
 
 ## Verified
 
-Unit tests cover generate determinism, preflight, doctor, PID tracking, status, and log path handling.
+Unit tests cover install preflight, install directory creation, generate determinism, preflight, doctor, PID tracking, status, and log path handling.
 
 ## Commands
 
+- `install <profile_id>` creates the install directory and downloads or updates ASA server files through the configured SteamCMD executable.
 - `doctor <profile_id>` checks the profile, configured install path, expected ASA binary, and generated start script.
 - `generate <profile_id>` creates a minimal PowerShell start script.
 - `start <profile_id>` generates the script if needed and starts the server.

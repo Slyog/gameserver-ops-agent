@@ -2,7 +2,7 @@
 
 ## Manual ASA Installation via SteamCMD
 
-For v0 this project only documents manual SteamCMD installation. It does not automate SteamCMD yet.
+For v0 this project can run a configured SteamCMD executable, but it does not download SteamCMD automatically yet.
 
 Requirements:
 
@@ -43,15 +43,22 @@ D:\servers\PvP1\ShooterGame\Binaries\Win64\ArkAscendedServer.exe
 runtime:
   type: local_windows
   install_dir: D:\servers\PvP1
+  steamcmd_path: D:\steamcmd\steamcmd.exe
 ```
 
-8. Verify the profile and local install:
+8. Install or update ASA through the configured SteamCMD executable:
+
+```powershell
+python -m asa_ops install asa-local
+```
+
+9. Verify the profile and local install:
 
 ```powershell
 python -m asa_ops doctor asa-local
 ```
 
-9. Generate and start:
+10. Generate and start:
 
 ```powershell
 python -m asa_ops generate asa-local

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from asa_ops.cli import main
 from asa_ops.profile import Runtime, load_profile
-from asa_ops.server import doctor_profile, generate_start_script, read_logs, start_server, status_server, stop_server
+from asa_ops.server import doctor_profile, generate_start_script, install_server, read_logs, start_server, status_server, stop_server
 
 
 class MinimalV0Tests(TestCase):
@@ -21,6 +21,7 @@ class MinimalV0Tests(TestCase):
         self.assertEqual(profile.map, "TheIsland_WP")
         self.assertEqual(profile.ports.game, 7777)
         self.assertEqual(profile.runtime.install_dir, Path("C:/asa-server"))
+        self.assertEqual(profile.runtime.steamcmd_path, Path("C:/steamcmd/steamcmd.exe"))
 
     def test_generates_minimal_start_script(self):
         profile = load_profile("asa-local")
@@ -28,14 +29,32 @@ class MinimalV0Tests(TestCase):
 
         script = script_path.read_text(encoding="utf-8")
         self.assertIn("ArkAscendedServer.exe", script)
-        self.assertIn("TheIsland_WP?SessionName=My ASA Test Server", script)
-        self.assertIn("SessionName=My ASA Test Server", script)
+        self.assertIn('TheIsland_WP?SessionName="My ASA Test Server"', script)
+        self.assertIn('SessionName="My ASA Test Server"', script)
         self.assertIn("ServerAdminPassword=changeme -port=7777 -QueryPort=27015", script)
         self.assertNotIn("?Port=", script)
         self.assertIn("process.json", script)
         self.assertNotIn("server.pid", script)
         self.assertNotIn("mods", script.lower())
         self.assertNotIn("database", script.lower())
+
+    def test_generated_start_script_preserves_server_name_spaces(self):
+        profile = load_profile("asa-local")
+        script_path = generate_start_script(profile)
+
+        script = script_path.read_text(encoding="utf-8")
+        self.assertIn('SessionName="My ASA Test Server"', script)
+        self.assertNotIn("SessionName=My ASA Test Server?MaxPlayers", script)
+
+    def test_generated_start_script_does_not_redirect_server_output(self):
+        profile = load_profile("asa-local")
+        script_path = generate_start_script(profile)
+
+        script = script_path.read_text(encoding="utf-8")
+        self.assertIn("Start-Process", script)
+        self.assertIn("-PassThru -WindowStyle Hidden", script)
+        self.assertNotIn("RedirectStandardOutput", script)
+        self.assertNotIn("RedirectStandardError", script)
 
     def test_generate_is_deterministic(self):
         profile = load_profile("asa-local")
@@ -52,7 +71,7 @@ class MinimalV0Tests(TestCase):
         with TemporaryDirectory() as temp_dir:
             profile = replace(
                 profile,
-                runtime=Runtime(type=profile.runtime.type, install_dir=Path(temp_dir) / "missing-asa"),
+                runtime=_runtime(profile, install_dir=Path(temp_dir) / "missing-asa"),
             )
 
             with patch("asa_ops.server.subprocess.run") as run:
@@ -75,7 +94,7 @@ class MinimalV0Tests(TestCase):
             generated_root = Path(temp_dir) / "generated"
             profile = replace(
                 profile,
-                runtime=Runtime(type=profile.runtime.type, install_dir=install_dir),
+                runtime=_runtime(profile, install_dir=install_dir),
             )
 
             with patch("asa_ops.server.GENERATED_ROOT", generated_root):
@@ -149,7 +168,7 @@ class MinimalV0Tests(TestCase):
             install_dir = Path(temp_dir) / "asa"
             profile = replace(
                 profile,
-                runtime=Runtime(type=profile.runtime.type, install_dir=install_dir),
+                runtime=_runtime(profile, install_dir=install_dir),
             )
 
             output = read_logs(profile)
@@ -168,7 +187,7 @@ class MinimalV0Tests(TestCase):
             log_dir.mkdir(parents=True)
             profile = replace(
                 profile,
-                runtime=Runtime(type=profile.runtime.type, install_dir=install_dir),
+                runtime=_runtime(profile, install_dir=install_dir),
             )
 
             output = read_logs(profile)
@@ -189,7 +208,7 @@ class MinimalV0Tests(TestCase):
             log_file.write_text("\n".join(f"line {index}" for index in range(1, 101)), encoding="utf-8")
             profile = replace(
                 profile,
-                runtime=Runtime(type=profile.runtime.type, install_dir=install_dir),
+                runtime=_runtime(profile, install_dir=install_dir),
             )
 
             output = read_logs(profile)
@@ -205,7 +224,7 @@ class MinimalV0Tests(TestCase):
         with TemporaryDirectory() as temp_dir:
             profile = replace(
                 profile,
-                runtime=Runtime(type=profile.runtime.type, install_dir=Path(temp_dir) / "missing-asa"),
+                runtime=_runtime(profile, install_dir=Path(temp_dir) / "missing-asa"),
             )
             before = set(Path(temp_dir).rglob("*"))
 
@@ -233,3 +252,108 @@ class MinimalV0Tests(TestCase):
             "[doctor] profile=missing-profile\n"
             f"[fail] profile not found: {Path('server_profiles') / 'missing-profile.yaml'}\n",
         )
+
+    def test_install_creates_install_dir(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa-server"
+            steamcmd_path = Path(temp_dir) / "steamcmd" / "steamcmd.exe"
+            steamcmd_path.parent.mkdir(parents=True)
+            steamcmd_path.write_text("", encoding="utf-8")
+            binary_path = install_dir / "ShooterGame" / "Binaries" / "Win64" / "ArkAscendedServer.exe"
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir, steamcmd_path=steamcmd_path),
+            )
+
+            def run_steamcmd(*args, **kwargs):
+                binary_path.parent.mkdir(parents=True)
+                binary_path.write_text("", encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with patch("asa_ops.server.subprocess.run", side_effect=run_steamcmd):
+                install_server(profile)
+
+            self.assertTrue(install_dir.exists())
+
+    def test_install_missing_steamcmd_fails_clearly(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa-server"
+            steamcmd_path = Path(temp_dir) / "steamcmd" / "steamcmd.exe"
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir, steamcmd_path=steamcmd_path),
+            )
+
+            with patch("asa_ops.server.subprocess.run") as run:
+                with self.assertRaisesRegex(RuntimeError, r"\[install\] profile=asa-local -> preflight failed") as error:
+                    install_server(profile)
+
+            self.assertTrue(install_dir.exists())
+            self.assertIn("missing steamcmd:", str(error.exception))
+            self.assertIn(str(steamcmd_path), str(error.exception))
+            self.assertIn("suggested fix:", str(error.exception))
+            run.assert_not_called()
+
+    def test_install_success_checks_expected_binary(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa-server"
+            steamcmd_path = Path(temp_dir) / "steamcmd" / "steamcmd.exe"
+            steamcmd_path.parent.mkdir(parents=True)
+            steamcmd_path.write_text("", encoding="utf-8")
+            binary_path = install_dir / "ShooterGame" / "Binaries" / "Win64" / "ArkAscendedServer.exe"
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir, steamcmd_path=steamcmd_path),
+            )
+
+            def run_steamcmd(*args, **kwargs):
+                binary_path.parent.mkdir(parents=True)
+                binary_path.write_text("", encoding="utf-8")
+                return SimpleNamespace(returncode=0, stdout="steam ok\n", stderr="")
+
+            with patch("asa_ops.server.subprocess.run", side_effect=run_steamcmd) as run:
+                output = install_server(profile)
+
+            self.assertIn("steam ok", output)
+            self.assertIn("[install] profile=asa-local -> running steamcmd", output)
+            self.assertIn("[install] profile=asa-local -> installed", output)
+            self.assertIn(f"binary:\n{binary_path}", output)
+            run.assert_called_once()
+
+    def test_install_steamcmd_nonzero_reports_exit_code(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa-server"
+            steamcmd_path = Path(temp_dir) / "steamcmd" / "steamcmd.exe"
+            steamcmd_path.parent.mkdir(parents=True)
+            steamcmd_path.write_text("", encoding="utf-8")
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir, steamcmd_path=steamcmd_path),
+            )
+
+            with patch("asa_ops.server.subprocess.run") as run:
+                run.return_value = SimpleNamespace(
+                    returncode=7,
+                    stdout="ERROR! Failed to install app '2430930' (Missing configuration)\n",
+                    stderr="",
+                )
+                with self.assertRaisesRegex(RuntimeError, r"\[install\] profile=asa-local -> steamcmd failed") as error:
+                    install_server(profile)
+
+            message = str(error.exception)
+            self.assertIn("[install] profile=asa-local -> running steamcmd", message)
+            self.assertIn(f"{steamcmd_path} +force_install_dir {install_dir}", message)
+            self.assertIn("exit_code=7", message)
+            self.assertIn("ERROR! Failed to install app '2430930' (Missing configuration)", message)
+
+
+def _runtime(profile, install_dir=None, steamcmd_path=None):
+    return Runtime(
+        type=profile.runtime.type,
+        install_dir=install_dir if install_dir is not None else profile.runtime.install_dir,
+        steamcmd_path=steamcmd_path if steamcmd_path is not None else profile.runtime.steamcmd_path,
+    )
