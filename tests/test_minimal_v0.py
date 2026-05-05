@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 
 from asa_ops.cli import main
 from asa_ops.profile import Runtime, load_profile
-from asa_ops.server import doctor_profile, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server
+from asa_ops.server import doctor_profile, events_file_path, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server
 
 
 class MinimalV0Tests(TestCase):
@@ -246,9 +247,13 @@ class MinimalV0Tests(TestCase):
                 runtime=_runtime(profile, install_dir=install_dir),
             )
 
-            output = health_server(profile)
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                output = health_server(profile)
 
         self.assertEqual(output, "[health] profile=asa-local -> STARTING")
+        self.assertFalse((generated_root / "asa-local" / "events.jsonl").exists())
 
     def test_health_reports_ready_for_full_logs(self):
         profile = load_profile("asa-local")
@@ -271,9 +276,36 @@ class MinimalV0Tests(TestCase):
                 runtime=_runtime(profile, install_dir=install_dir),
             )
 
-            output = health_server(profile)
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                output = health_server(profile)
+                event_line = (generated_root / "asa-local" / "events.jsonl").read_text(encoding="utf-8").strip()
 
         self.assertEqual(output, "[health] profile=asa-local -> READY")
+        event = json.loads(event_line)
+        self.assertEqual(event["event"], "server_ready")
+        self.assertEqual(event["profile"], "asa-local")
+        self.assertIn("timestamp", event)
+
+    def test_health_not_ready_does_not_write_event(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa"
+            log_dir = install_dir / "ShooterGame" / "Saved" / "Logs"
+            log_dir.mkdir(parents=True)
+            (log_dir / "ShooterGame.log").write_text("booting\n", encoding="utf-8")
+            generated_root = Path(temp_dir) / "generated"
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir),
+            )
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                output = health_server(profile)
+
+        self.assertEqual(output, "[health] profile=asa-local -> NOT READY")
+        self.assertFalse(events_file_path(profile, generated_root).exists())
 
     def test_doctor_reports_missing_binary_and_start_script_without_writing(self):
         profile = load_profile("asa-local")

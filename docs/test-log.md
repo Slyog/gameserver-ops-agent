@@ -244,6 +244,49 @@ Verdict:
 
 SUCCESS
 
+## Run #8 - Event emission
+
+Goal:
+
+`health` READY appends `server_ready` event.
+
+Steps:
+
+```powershell
+python -m asa_ops start asa-local
+python -m asa_ops health asa-local
+type .generated\asa-local\events.jsonl
+python -m asa_ops stop asa-local
+```
+
+Expected:
+
+READY + one JSONL event.
+
+Actual:
+
+- `start` launched process `24808`.
+- `health` returned `READY`.
+- `.generated\asa-local\events.jsonl` contained one `server_ready` event for `asa-local`.
+- `stop` stopped process `24808`.
+
+Important output:
+
+```text
+[start] profile=asa-local -> launching process
+Started ASA server process 24808
+[health] profile=asa-local -> READY
+[stop] profile=asa-local -> stopped process 24808
+```
+
+```json
+{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-05T23:10:33.595552+00:00"}
+```
+
+Verdict:
+
+SUCCESS
+
 ## Run #7 - Health Detection
 
 Goal:

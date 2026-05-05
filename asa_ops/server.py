@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .profile import ServerProfile
@@ -95,6 +96,10 @@ def generated_start_script_path(profile: ServerProfile, generated_root: Path | N
 
 def process_file_path(profile: ServerProfile, generated_root: Path | None = None) -> Path:
     return _generated_root(generated_root) / profile.id / "process.json"
+
+
+def events_file_path(profile: ServerProfile, generated_root: Path | None = None) -> Path:
+    return _generated_root(generated_root) / profile.id / "events.jsonl"
 
 
 def expected_log_dir(profile: ServerProfile) -> Path:
@@ -277,9 +282,18 @@ def read_logs(profile: ServerProfile, lines: int = 80) -> str:
 
 
 def health_server(profile: ServerProfile) -> str:
+    status = _health_status(profile)
+    if status == "READY":
+        _append_ready_event(profile)
+    if status == "NO_LOGS":
+        return f"[health] profile={profile.id} -> no logs available"
+    return f"[health] profile={profile.id} -> {status}"
+
+
+def _health_status(profile: ServerProfile) -> str:
     log_file = expected_log_file(profile)
     if not log_file.exists():
-        return f"[health] profile={profile.id} -> no logs available"
+        return "NO_LOGS"
 
     log_text = log_file.read_text(encoding="utf-8", errors="replace")
     checks = [
@@ -289,10 +303,22 @@ def health_server(profile: ServerProfile) -> str:
     ]
     matches = sum(1 for check in checks if check in log_text)
     if matches == len(checks):
-        return f"[health] profile={profile.id} -> READY"
+        return "READY"
     if matches > 0:
-        return f"[health] profile={profile.id} -> STARTING"
-    return f"[health] profile={profile.id} -> NOT READY"
+        return "STARTING"
+    return "NOT READY"
+
+
+def _append_ready_event(profile: ServerProfile) -> None:
+    events_path = events_file_path(profile)
+    events_path.parent.mkdir(parents=True, exist_ok=True)
+    event = {
+        "event": "server_ready",
+        "profile": profile.id,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    with events_path.open("a", encoding="utf-8") as file:
+        file.write(json.dumps(event, separators=(",", ":")) + "\n")
 
 
 def _tail(path: Path, lines: int) -> str:

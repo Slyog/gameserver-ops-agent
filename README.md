@@ -23,12 +23,15 @@ python -m asa_ops stop asa-local
 - `start` launches ASA and records a PID.
 - `status` checks the tracked process.
 - `health` reads ASA startup log signals and reports READY / STARTING / NOT READY.
+- When `health` reports READY, it appends a minimal `server_ready` event.
 - `logs` reads the expected ASA log file.
 - `stop` stops the tracked process.
 
 The default profile lives at `server_profiles/asa-local.yaml`.
 
 Generated files are written under `.generated/<profile_id>/`.
+
+READY events are appended to `.generated/<profile_id>/events.jsonl`.
 
 ## Current v0 Boundaries
 
@@ -37,12 +40,12 @@ Generated files are written under `.generated/<profile_id>/`.
 - No config settings beyond minimal launch
 - No database
 - No plugins
-- No snapshots / timeline / State over Time
+- No snapshots / timeline rendering / State over Time queries
 - No AI agent behavior
 
 ## Verified
 
-Unit tests cover install preflight, install directory creation, generate determinism, preflight, doctor, PID tracking, status, health detection, and log path handling.
+Unit tests cover install preflight, install directory creation, generate determinism, preflight, doctor, PID tracking, status, health detection, READY event emission, and log path handling.
 
 ## Commands
 
