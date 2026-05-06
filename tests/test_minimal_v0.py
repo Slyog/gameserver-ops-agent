@@ -13,7 +13,7 @@ from asa_ops.cli import main
 from asa_ops.plan_runner import PlanRunFailed, run_plan
 from asa_ops.profile import Runtime, load_profile
 from asa_ops.presets import format_game_user_settings, merge_presets
-from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
+from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 
 
 class MinimalV0Tests(TestCase):
@@ -639,14 +639,23 @@ class MinimalV0Tests(TestCase):
     def test_health_reports_no_logs_available(self):
         profile = load_profile("asa-local")
         with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
             profile = replace(
                 profile,
                 runtime=_runtime(profile, install_dir=Path(temp_dir) / "asa"),
             )
 
-            output = health_server(profile)
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                output = health_server(profile)
+                event = json.loads(events_file_path(profile, generated_root).read_text(encoding="utf-8").strip())
+                health_state = json.loads(health_state_file_path(profile, generated_root).read_text(encoding="utf-8"))
 
         self.assertEqual(output, "[health] profile=asa-local -> no logs available")
+        self.assertEqual(event["event"], "health_transition")
+        self.assertEqual(event["from"], "UNKNOWN")
+        self.assertEqual(event["to"], "NO_LOGS")
+        self.assertEqual(event["reason"], "no_logs_available")
+        self.assertEqual(health_state, {"state": "NO_LOGS"})
 
     def test_health_reports_starting_for_partial_logs(self):
         profile = load_profile("asa-local")
@@ -667,9 +676,13 @@ class MinimalV0Tests(TestCase):
 
             with patch("asa_ops.server.GENERATED_ROOT", generated_root):
                 output = health_server(profile)
+                event = json.loads(events_file_path(profile, generated_root).read_text(encoding="utf-8").strip())
 
-        self.assertEqual(output, "[health] profile=asa-local -> STARTING")
-        self.assertFalse((generated_root / "asa-local" / "events.jsonl").exists())
+            self.assertEqual(output, "[health] profile=asa-local -> STARTING")
+        self.assertEqual(event["event"], "health_transition")
+        self.assertEqual(event["from"], "UNKNOWN")
+        self.assertEqual(event["to"], "STARTING")
+        self.assertEqual(event["reason"], "starting_log_detected")
 
     def test_health_reports_ready_for_full_logs(self):
         profile = load_profile("asa-local")
@@ -693,18 +706,28 @@ class MinimalV0Tests(TestCase):
             )
 
             generated_root = Path(temp_dir) / "generated"
+            process_file = generated_root / "asa-local" / "process.json"
+            process_file.parent.mkdir(parents=True)
+            process_file.write_text('{\n  "pid": 12345\n}\n', encoding="utf-8")
 
             with patch("asa_ops.server.GENERATED_ROOT", generated_root):
-                output = health_server(profile)
-                event_line = (generated_root / "asa-local" / "events.jsonl").read_text(encoding="utf-8").strip()
+                with patch("asa_ops.server.subprocess.run") as run:
+                    run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+                    output = health_server(profile)
+                    event_lines = (generated_root / "asa-local" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+                    health_state = json.loads(health_state_file_path(profile, generated_root).read_text(encoding="utf-8"))
 
         self.assertEqual(output, "[health] profile=asa-local -> READY")
-        event = json.loads(event_line)
-        self.assertEqual(event["event"], "server_ready")
-        self.assertEqual(event["profile"], "asa-local")
-        self.assertIn("timestamp", event)
+        ready_event = json.loads(event_lines[0])
+        transition_event = json.loads(event_lines[1])
+        self.assertEqual(ready_event["event"], "server_ready")
+        self.assertEqual(ready_event["profile"], "asa-local")
+        self.assertEqual(transition_event["event"], "health_transition")
+        self.assertEqual(transition_event["from"], "UNKNOWN")
+        self.assertEqual(transition_event["to"], "READY")
+        self.assertEqual(health_state, {"state": "READY"})
 
-    def test_health_not_ready_does_not_write_event(self):
+    def test_health_not_ready_writes_transition_event(self):
         profile = load_profile("asa-local")
         with TemporaryDirectory() as temp_dir:
             install_dir = Path(temp_dir) / "asa"
@@ -719,9 +742,13 @@ class MinimalV0Tests(TestCase):
 
             with patch("asa_ops.server.GENERATED_ROOT", generated_root):
                 output = health_server(profile)
+                event = json.loads(events_file_path(profile, generated_root).read_text(encoding="utf-8").strip())
 
-        self.assertEqual(output, "[health] profile=asa-local -> NOT READY")
-        self.assertFalse(events_file_path(profile, generated_root).exists())
+            self.assertEqual(output, "[health] profile=asa-local -> NOT READY")
+        self.assertEqual(event["event"], "health_transition")
+        self.assertEqual(event["from"], "UNKNOWN")
+        self.assertEqual(event["to"], "NOT_READY")
+        self.assertEqual(event["reason"], "health_signal_changed")
 
     def test_health_ready_does_not_append_duplicate_ready_event(self):
         profile = load_profile("asa-local")
@@ -746,6 +773,72 @@ class MinimalV0Tests(TestCase):
                 '{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-05T23:10:33.595552+00:00"}\n',
                 encoding="utf-8",
             )
+            health_state_file = generated_root / "asa-local" / "health-state.json"
+            health_state_file.write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+            process_file = generated_root / "asa-local" / "process.json"
+            process_file.write_text('{\n  "pid": 12345\n}\n', encoding="utf-8")
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir),
+            )
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.server.subprocess.run") as run:
+                    run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+                    output = health_server(profile)
+                    event_lines = events_path.read_text(encoding="utf-8").splitlines()
+
+        self.assertEqual(output, "[health] profile=asa-local -> READY")
+        self.assertEqual(
+            event_lines,
+            ['{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-05T23:10:33.595552+00:00"}'],
+        )
+
+    def test_repeated_same_health_state_does_not_duplicate_transition(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa"
+            log_dir = install_dir / "ShooterGame" / "Saved" / "Logs"
+            log_dir.mkdir(parents=True)
+            (log_dir / "ShooterGame.log").write_text(
+                "BattlEye successfully started.\n",
+                encoding="utf-8",
+            )
+            generated_root = Path(temp_dir) / "generated"
+            profile = replace(
+                profile,
+                runtime=_runtime(profile, install_dir=install_dir),
+            )
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                first = health_server(profile)
+                second = health_server(profile)
+                event_lines = events_file_path(profile, generated_root).read_text(encoding="utf-8").splitlines()
+
+        self.assertEqual(first, "[health] profile=asa-local -> STARTING")
+        self.assertEqual(second, "[health] profile=asa-local -> STARTING")
+        self.assertEqual(len(event_lines), 1)
+
+    def test_health_ready_to_stopped_transition_when_process_disappears(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            install_dir = Path(temp_dir) / "asa"
+            log_dir = install_dir / "ShooterGame" / "Saved" / "Logs"
+            log_dir.mkdir(parents=True)
+            (log_dir / "ShooterGame.log").write_text(
+                "\n".join(
+                    [
+                        "BattlEye successfully started.",
+                        'Server: "My ASA Test Server" has successfully started!',
+                        "Steam Subsystem initialized: Success",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            generated_root = Path(temp_dir) / "generated"
+            state_path = generated_root / "asa-local" / "health-state.json"
+            state_path.parent.mkdir(parents=True)
+            state_path.write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
             profile = replace(
                 profile,
                 runtime=_runtime(profile, install_dir=install_dir),
@@ -753,13 +846,15 @@ class MinimalV0Tests(TestCase):
 
             with patch("asa_ops.server.GENERATED_ROOT", generated_root):
                 output = health_server(profile)
-                event_lines = events_path.read_text(encoding="utf-8").splitlines()
+                event = json.loads(events_file_path(profile, generated_root).read_text(encoding="utf-8").strip())
+                health_state = json.loads(health_state_file_path(profile, generated_root).read_text(encoding="utf-8"))
 
-        self.assertEqual(output, "[health] profile=asa-local -> READY")
-        self.assertEqual(
-            event_lines,
-            ['{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-05T23:10:33.595552+00:00"}'],
-        )
+        self.assertEqual(output, "[health] profile=asa-local -> STOPPED")
+        self.assertEqual(event["event"], "health_transition")
+        self.assertEqual(event["from"], "READY")
+        self.assertEqual(event["to"], "STOPPED")
+        self.assertEqual(event["reason"], "ready_log_but_process_missing")
+        self.assertEqual(health_state, {"state": "STOPPED"})
 
     def test_timeline_reports_missing_events_file(self):
         profile = load_profile("asa-local")

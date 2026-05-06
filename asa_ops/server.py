@@ -107,6 +107,10 @@ def events_file_path(profile: ServerProfile, generated_root: Path | None = None)
     return _generated_root(generated_root) / profile.id / "events.jsonl"
 
 
+def health_state_file_path(profile: ServerProfile, generated_root: Path | None = None) -> Path:
+    return _generated_root(generated_root) / profile.id / "health-state.json"
+
+
 def expected_log_dir(profile: ServerProfile) -> Path:
     return profile.runtime.install_dir / "ShooterGame" / "Saved" / "Logs"
 
@@ -299,11 +303,17 @@ def read_logs(profile: ServerProfile, lines: int = 80) -> str:
 
 
 def health_server(profile: ServerProfile) -> str:
-    status = _health_status(profile)
+    previous_state = _read_health_state(profile)
+    status, reason = _observed_health_state(profile, previous_state)
     if status == "READY":
         _append_ready_event(profile)
+    if previous_state != status:
+        _append_health_transition(profile, previous_state, status, reason)
+    _write_health_state(profile, status)
     if status == "NO_LOGS":
         return f"[health] profile={profile.id} -> no logs available"
+    if status == "NOT_READY":
+        return f"[health] profile={profile.id} -> NOT READY"
     return f"[health] profile={profile.id} -> {status}"
 
 
@@ -319,7 +329,20 @@ def timeline_server(profile: ServerProfile) -> str:
     return "\n".join(lines)
 
 
-def _health_status(profile: ServerProfile) -> str:
+def _observed_health_state(profile: ServerProfile, previous_state: str) -> tuple[str, str]:
+    signal = _health_signal(profile)
+    if signal == "NO_LOGS":
+        return "NO_LOGS", "no_logs_available"
+    if signal == "READY":
+        if _is_tracked_process_running(profile):
+            return "READY", "ready_log_and_process_running"
+        return "STOPPED", "ready_log_but_process_missing"
+    if signal == "STARTING":
+        return "STARTING", "starting_log_detected"
+    return "NOT_READY", "health_signal_changed"
+
+
+def _health_signal(profile: ServerProfile) -> str:
     log_file = expected_log_file(profile)
     if not log_file.exists():
         return "NO_LOGS"
@@ -344,7 +367,19 @@ def _append_ready_event(profile: ServerProfile) -> None:
     _append_event(profile, "server_ready")
 
 
-def _append_event(profile: ServerProfile, event_name: str) -> None:
+def _append_health_transition(profile: ServerProfile, from_state: str, to_state: str, reason: str) -> None:
+    _append_event(
+        profile,
+        "health_transition",
+        {
+            "from": from_state,
+            "to": to_state,
+            "reason": reason,
+        },
+    )
+
+
+def _append_event(profile: ServerProfile, event_name: str, fields: dict[str, object] | None = None) -> None:
     events_path = events_file_path(profile)
     events_path.parent.mkdir(parents=True, exist_ok=True)
     event = {
@@ -352,8 +387,35 @@ def _append_event(profile: ServerProfile, event_name: str) -> None:
         "profile": profile.id,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+    if fields is not None:
+        event.update(fields)
     with events_path.open("a", encoding="utf-8") as file:
         file.write(json.dumps(event, separators=(",", ":")) + "\n")
+
+
+def _read_health_state(profile: ServerProfile) -> str:
+    state_path = health_state_file_path(profile)
+    if not state_path.exists():
+        return "UNKNOWN"
+    data = json.loads(state_path.read_text(encoding="utf-8"))
+    state = data.get("state")
+    if isinstance(state, str):
+        return state
+    return "UNKNOWN"
+
+
+def _write_health_state(profile: ServerProfile, state: str) -> None:
+    state_path = health_state_file_path(profile)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps({"state": state}, indent=2) + "\n", encoding="utf-8")
+
+
+def _is_tracked_process_running(profile: ServerProfile) -> bool:
+    process_path = process_file_path(profile)
+    if not process_path.exists():
+        return False
+    pid = _read_process_pid(process_path)
+    return _is_process_alive(pid)
 
 
 def _last_event_name(profile: ServerProfile) -> str | None:

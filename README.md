@@ -45,8 +45,11 @@ Generated files are written under `.generated/<profile_id>/`.
 ## State over Time (minimal)
 
 - `health` detects server readiness from ASA log signals.
+- READY requires both READY log signals and a running tracked process.
 - READY emits a `server_ready` event.
+- Health state changes emit `health_transition` events.
 - Events are stored in `.generated/<profile_id>/events.jsonl`.
+- Last observed health state is stored in `.generated/<profile_id>/health-state.json`.
 - `timeline` renders those events as timestamp + event name.
 
 ## Verified Runs
@@ -106,6 +109,12 @@ python -m asa_ops run-plan plans/asa-smoke.json
 This is the future foundation for adaptive execution, but it is not an AI agent yet.
 
 Each plan run writes an append-only JSON result artifact under `.generated/<profile_id>/plan-runs/`. The artifact records the plan path, profile, timing fields, final status, and per-step status.
+
+## Health Transitions
+
+Each `health` run compares the current observed health state with the last persisted state. When the state changes, it appends a `health_transition` event to `events.jsonl` and updates `.generated/<profile_id>/health-state.json`.
+
+This is deterministic local persistence only. There is no database, background loop, restart automation, retry logic, or AI behavior.
 
 ## Controlled Failure
 
