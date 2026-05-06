@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 
 from asa_ops.artifact_index import rebuild_index
@@ -17,6 +17,7 @@ from asa_ops.presets import format_game_user_settings, merge_presets
 from asa_ops.query_runs import query_runs
 from asa_ops.replay import replay_plan, replay_profile
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
+from asa_ops.stats import runtime_statistics
 
 
 class MinimalV0Tests(TestCase):
@@ -435,6 +436,177 @@ class MinimalV0Tests(TestCase):
                 state_path: state_path.read_text(encoding="utf-8"),
             }
 
+        self.assertEqual(before, after)
+
+    def test_stats_aggregation_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_stats_index(temp_dir)
+
+            with patch("asa_ops.stats.GENERATED_ROOT", generated_root):
+                output = runtime_statistics("asa-local")
+
+        self.assertEqual(
+            output,
+            "\n".join(
+                [
+                    "RUNTIME STATISTICS",
+                    "------------------",
+                    "profile: asa-local",
+                    "",
+                    "RUN COUNTS",
+                    "----------",
+                    "total_runs: 4",
+                    "successful_runs: 2",
+                    "failed_runs: 2",
+                    "success_rate_percent: 50.00",
+                    "",
+                    "CLASSIFICATIONS",
+                    "---------------",
+                    "became_ready: 1",
+                    "completed_without_transitions: 1",
+                    "completed: 0",
+                    "health_check_failed: 1",
+                    "runtime_stopped: 0",
+                    "failed_after_ready: 0",
+                    "failed: 1",
+                    "",
+                    "RUNTIME END STATES",
+                    "------------------",
+                    "READY: 1",
+                    "NOT_READY: 1",
+                    "STOPPED: 0",
+                    "STARTING: 0",
+                    "UNKNOWN: 1",
+                    "NO_LOGS: 1",
+                    "",
+                    "DURATIONS",
+                    "---------",
+                    "average_duration_seconds: 3.0",
+                    "shortest_duration_seconds: 0.0",
+                    "longest_duration_seconds: 6.0",
+                    "",
+                    "LATEST",
+                    "------",
+                    "artifact: run-4.json",
+                    "status: success",
+                    "classification: became_ready",
+                ]
+            ),
+        )
+
+    def test_stats_success_and_failure_counts_are_correct(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_stats_index(temp_dir)
+
+            with patch("asa_ops.stats.GENERATED_ROOT", generated_root):
+                output = runtime_statistics("asa-local")
+
+        self.assertIn("total_runs: 4", output)
+        self.assertIn("successful_runs: 2", output)
+        self.assertIn("failed_runs: 2", output)
+        self.assertIn("success_rate_percent: 50.00", output)
+
+    def test_stats_classification_counts_are_correct(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_stats_index(temp_dir)
+
+            with patch("asa_ops.stats.GENERATED_ROOT", generated_root):
+                output = runtime_statistics("asa-local")
+
+        self.assertIn("became_ready: 1", output)
+        self.assertIn("completed_without_transitions: 1", output)
+        self.assertIn("health_check_failed: 1", output)
+        self.assertIn("failed: 1", output)
+
+    def test_stats_runtime_end_state_counts_are_correct(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_stats_index(temp_dir)
+
+            with patch("asa_ops.stats.GENERATED_ROOT", generated_root):
+                output = runtime_statistics("asa-local")
+
+        self.assertIn("READY: 1", output)
+        self.assertIn("NOT_READY: 1", output)
+        self.assertIn("UNKNOWN: 1", output)
+        self.assertIn("NO_LOGS: 1", output)
+
+    def test_stats_duration_calculations_are_correct(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_stats_index(temp_dir)
+
+            with patch("asa_ops.stats.GENERATED_ROOT", generated_root):
+                output = runtime_statistics("asa-local")
+
+        self.assertIn("average_duration_seconds: 3.0", output)
+        self.assertIn("shortest_duration_seconds: 0.0", output)
+        self.assertIn("longest_duration_seconds: 6.0", output)
+
+    def test_stats_missing_index_works_from_artifacts(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            ready = _sample_plan_artifact()
+            ready["duration_seconds"] = 4.0
+            failed = _sample_plan_artifact()
+            failed["duration_seconds"] = 2.0
+            failed["failure_summary"]["failed"] = True
+            failed["failure_summary"]["runtime_ended_in"] = "NOT_READY"
+            failed["outcome"] = {
+                "status": "failed",
+                "classification": "health_check_failed",
+                "explanation": "Plan failed because runtime was not READY",
+            }
+            (plan_runs / "2026-05-06T01-02-04.000000Z.json").write_text(json.dumps(ready) + "\n", encoding="utf-8")
+            (plan_runs / "2026-05-06T01-02-03.000000Z.json").write_text(json.dumps(failed) + "\n", encoding="utf-8")
+
+            with patch("asa_ops.stats.GENERATED_ROOT", generated_root):
+                output = runtime_statistics("asa-local")
+
+        self.assertIn("total_runs: 2", output)
+        self.assertIn("successful_runs: 1", output)
+        self.assertIn("failed_runs: 1", output)
+        self.assertIn("average_duration_seconds: 3.0", output)
+        self.assertIn("artifact: 2026-05-06T01-02-04.000000Z.json", output)
+        self.assertFalse((plan_runs / "index.json").exists())
+
+    def test_stats_empty_artifact_case_prints_deterministic_message(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.stats.GENERATED_ROOT", generated_root):
+                output = runtime_statistics("asa-local")
+
+        self.assertEqual(output, "[stats] profile=asa-local -> no persisted plan artifacts found")
+
+    def test_stats_command_is_read_only(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_stats_index(temp_dir)
+            profile_root = generated_root / "asa-local"
+            events_path = profile_root / "events.jsonl"
+            state_path = profile_root / "health-state.json"
+            index_path = profile_root / "plan-runs" / "index.json"
+            events_path.write_text('{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T01:02:03Z"}\n', encoding="utf-8")
+            state_path.write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+            before = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+                index_path: index_path.read_text(encoding="utf-8"),
+            }
+            stdout = StringIO()
+
+            with patch("asa_ops.stats.GENERATED_ROOT", generated_root):
+                with redirect_stdout(stdout):
+                    exit_code = main(["stats", "asa-local"])
+
+            after = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+                index_path: index_path.read_text(encoding="utf-8"),
+            }
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("RUNTIME STATISTICS", stdout.getvalue())
         self.assertEqual(before, after)
 
     def test_run_plan_rejects_invalid_plan_file(self):
@@ -1857,6 +2029,41 @@ def _write_query_index(temp_dir):
                 "artifacts": [
                     _query_index_entry("success.json", "2026-05-06T01:02:04Z", "success", "became_ready", "READY", 1.25),
                     _query_index_entry("failed.json", "2026-05-06T01:02:03Z", "failed", "health_check_failed", "NOT_READY", 2.5),
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return generated_root
+
+
+def _stats_index_entry(artifact, status, classification, runtime_ended_in, duration_seconds):
+    return {
+        "artifact": artifact,
+        "started_at": "2026-05-06T01:02:03Z",
+        "completed_at": "2026-05-06T01:02:08Z",
+        "duration_seconds": duration_seconds,
+        "status": status,
+        "classification": classification,
+        "runtime_ended_in": runtime_ended_in,
+    }
+
+
+def _write_stats_index(temp_dir):
+    generated_root = Path(temp_dir) / "generated"
+    plan_runs = generated_root / "asa-local" / "plan-runs"
+    plan_runs.mkdir(parents=True)
+    (plan_runs / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:02:09Z",
+                "artifacts": [
+                    _stats_index_entry("run-4.json", "success", "became_ready", "READY", 6.0),
+                    _stats_index_entry("run-3.json", "failed", "health_check_failed", "NOT_READY", 4.0),
+                    _stats_index_entry("run-2.json", "success", "completed_without_transitions", "NO_LOGS", 2.0),
+                    _stats_index_entry("run-1.json", "failed", "failed", None, None),
                 ],
             }
         )

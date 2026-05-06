@@ -9,6 +9,7 @@ from .profile import load_profile
 from .query_runs import query_runs
 from .replay import replay_plan, replay_profile
 from .server import doctor_profile, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
+from .stats import runtime_statistics
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -24,6 +25,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     replay_parser = subparsers.add_parser("replay")
     replay_parser.add_argument("profile_id")
+
+    stats_parser = subparsers.add_parser("stats")
+    stats_parser.add_argument("profile_id")
 
     replay_plan_parser = subparsers.add_parser("replay-plan")
     replay_plan_parser.add_argument("artifact_path")
@@ -60,6 +64,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "replay-plan":
         print(replay_plan(args.artifact_path))
+        return 0
+
+    if args.command == "stats":
+        print(runtime_statistics(args.profile_id))
         return 0
 
     if args.command == "rebuild-index":
