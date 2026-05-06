@@ -15,6 +15,7 @@ from asa_ops.plan_runner import PlanRunFailed, run_plan
 from asa_ops.profile import Runtime, load_profile
 from asa_ops.presets import format_game_user_settings, merge_presets
 from asa_ops.query_runs import query_runs
+from asa_ops.recovery import recovery_contracts
 from asa_ops.replay import replay_plan, replay_profile
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 from asa_ops.stats import runtime_statistics
@@ -892,6 +893,153 @@ class MinimalV0Tests(TestCase):
 
         self.assertIn("observed_state=starting", output)
         self.assertIn("recommendation=observe", output)
+
+    def test_recovery_contract_stopped_maps_to_restart_once(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.recovery.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recovery._observation", return_value=_watch_observation("stopped", "restart_candidate", ["runtime_stopped"])):
+                    with patch("asa_ops.recovery._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        output = recovery_contracts(profile)
+
+        self.assertIn("classification=runtime_stopped", output)
+        self.assertIn("allowed_action=restart_once", output)
+        self.assertIn("verification_required=health_ready", output)
+        self.assertIn("eligible=true", output)
+
+    def test_recovery_contract_healthy_maps_to_no_action(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.recovery.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recovery._observation", return_value=_watch_observation("healthy", "none", ["became_ready"])):
+                    with patch("asa_ops.recovery._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        output = recovery_contracts(profile)
+
+        self.assertIn("classification=healthy", output)
+        self.assertIn("allowed_action=none", output)
+        self.assertIn("eligible=false", output)
+        self.assertIn("reason=no recovery action required", output)
+
+    def test_recovery_contract_unstable_maps_to_inspect_logs(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.recovery.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recovery._observation", return_value=_watch_observation("unstable", "investigate_runtime", ["failed"])):
+                    with patch("asa_ops.recovery._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        output = recovery_contracts(profile)
+
+        self.assertIn("allowed_action=inspect_logs", output)
+        self.assertIn("eligible=false", output)
+        self.assertIn("reason=runtime instability requires log inspection", output)
+
+    def test_recovery_contract_unknown_maps_to_manual_intervention(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.recovery.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recovery._observation", return_value=_watch_observation("unknown", "observe", [])):
+                    with patch("asa_ops.recovery._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        output = recovery_contracts(profile)
+
+        self.assertIn("classification=unknown", output)
+        self.assertIn("allowed_action=manual_intervention", output)
+        self.assertIn("eligible=false", output)
+
+    def test_recovery_contract_failed_after_ready_mapping(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.recovery.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recovery._observation", return_value=_watch_observation("not_ready", "inspect_logs", ["failed_after_ready"])):
+                    with patch("asa_ops.recovery._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        output = recovery_contracts(profile)
+
+        self.assertIn("classification=failed_after_ready", output)
+        self.assertIn("allowed_action=restart_once", output)
+        self.assertIn("verification_required=health_ready", output)
+
+    def test_recovery_contract_artifact_persistence(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            watch_dir = generated_root / "asa-local" / "watch-observations"
+            watch_dir.mkdir(parents=True)
+            source_watch = watch_dir / "2026-05-06T01-02-02Z.json"
+            source_watch.write_text('{"observed_state":"stopped"}\n', encoding="utf-8")
+
+            with patch("asa_ops.recovery.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recovery._observation", return_value=_watch_observation("stopped", "restart_candidate", ["runtime_stopped"])):
+                    with patch("asa_ops.recovery._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        recovery_contracts(profile)
+
+            artifact_path = generated_root / "asa-local" / "recovery-contracts" / "2026-05-06T01-02-03Z.json"
+            artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(artifact["contract_id"], "asa-local-2026-05-06T01-02-03Z")
+        self.assertEqual(artifact["source_watch_observation"], str(source_watch))
+        self.assertEqual(artifact["derived_at"], "2026-05-06T01:02:03Z")
+        self.assertEqual(artifact["contract"]["allowed_action"], "restart_once")
+        self.assertEqual(artifact["contract"]["verification_required"], "health_ready")
+        self.assertEqual(artifact["contract"]["eligible"], True)
+
+    def test_recovery_contract_append_only_behavior(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.recovery.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recovery._observation", return_value=_watch_observation("healthy", "none", ["became_ready"])):
+                    with patch("asa_ops.recovery._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        recovery_contracts(profile)
+                        recovery_contracts(profile)
+
+            artifacts = sorted((generated_root / "asa-local" / "recovery-contracts").glob("*.json"))
+
+        self.assertEqual([artifact.name for artifact in artifacts], ["2026-05-06T01-02-03Z-1.json", "2026-05-06T01-02-03Z.json"])
+
+    def test_recovery_contract_read_only_guarantee(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            profile_root = generated_root / "asa-local"
+            plan_runs = profile_root / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            events_path = profile_root / "events.jsonl"
+            state_path = profile_root / "health-state.json"
+            index_path = plan_runs / "index.json"
+            events_path.write_text('{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T01:02:03Z"}\n', encoding="utf-8")
+            state_path.write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+            index_path.write_text('{"artifacts":[]}\n', encoding="utf-8")
+            before = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+                index_path: index_path.read_text(encoding="utf-8"),
+            }
+            stdout = StringIO()
+
+            with patch("asa_ops.recovery.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recovery._observation", return_value=_watch_observation("healthy", "none", ["became_ready"])):
+                    with patch("asa_ops.recovery._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        with redirect_stdout(stdout):
+                            exit_code = main(["recovery-contracts", "asa-local"])
+
+            after = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+                index_path: index_path.read_text(encoding="utf-8"),
+            }
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("[recovery-contract]", stdout.getvalue())
+        self.assertEqual(before, after)
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
@@ -2465,3 +2613,18 @@ def _write_watch_history(generated_root):
         + "\n",
         encoding="utf-8",
     )
+
+
+def _watch_observation(observed_state, recommendation, recent_classifications):
+    return {
+        "timestamp": "2026-05-06T01:02:02Z",
+        "profile": "asa-local",
+        "observed_state": observed_state,
+        "recommendation": recommendation,
+        "reason": "test observation",
+        "process_running": observed_state == "healthy",
+        "current_health": "READY" if observed_state == "healthy" else "NOT_READY",
+        "recent_transition_count": 1,
+        "recent_classifications": recent_classifications,
+        "recent_failures": 1 if recent_classifications else 0,
+    }

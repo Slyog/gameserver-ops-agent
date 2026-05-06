@@ -7,6 +7,7 @@ from .artifact_index import rebuild_index
 from .plan_runner import PlanRunFailed, run_plan
 from .profile import load_profile
 from .query_runs import query_runs
+from .recovery import recovery_contracts
 from .replay import replay_plan, replay_profile
 from .server import doctor_profile, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 from .stats import runtime_statistics
@@ -36,6 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     watch_once_parser = subparsers.add_parser("watch-once")
     watch_once_parser.add_argument("profile_id")
+
+    recovery_contracts_parser = subparsers.add_parser("recovery-contracts")
+    recovery_contracts_parser.add_argument("profile_id")
 
     replay_plan_parser = subparsers.add_parser("replay-plan")
     replay_plan_parser.add_argument("artifact_path")
@@ -86,6 +90,14 @@ def main(argv: list[str] | None = None) -> int:
         try:
             profile = load_profile(args.profile_id)
             print(watch_once(profile))
+        except ValueError as exc:
+            parser.exit(1, f"{exc}\n")
+        return 0
+
+    if args.command == "recovery-contracts":
+        try:
+            profile = load_profile(args.profile_id)
+            print(recovery_contracts(profile))
         except ValueError as exc:
             parser.exit(1, f"{exc}\n")
         return 0

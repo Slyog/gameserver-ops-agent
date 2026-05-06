@@ -29,6 +29,7 @@ python -m asa_ops query-runs asa-local
 python -m asa_ops stats asa-local
 python -m asa_ops trends asa-local
 python -m asa_ops watch-once asa-local
+python -m asa_ops recovery-contracts asa-local
 python -m asa_ops replay asa-local
 python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 ```
@@ -49,6 +50,7 @@ python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 - `stats` aggregates persisted plan artifacts into deterministic runtime statistics.
 - `trends` derives deterministic operational trend signals from persisted plan artifacts.
 - `watch-once` observes current runtime truth once and writes a deterministic recommendation artifact without executing recovery.
+- `recovery-contracts` derives declarative recovery contracts without executing recovery.
 - `replay` renders persisted runtime history without executing server actions.
 - `replay-plan` renders one persisted plan artifact without executing server actions.
 
@@ -105,6 +107,7 @@ This is intentional:
 - `stats <profile_id>` aggregates indexed plan artifacts into local deterministic runtime statistics.
 - `trends <profile_id>` derives deterministic recent-history trend signals from indexed plan artifacts.
 - `watch-once <profile_id>` performs one deterministic observation pass over current runtime truth plus persisted history and writes `.generated\<profile_id>\watch-observations\<timestamp>.json`.
+- `recovery-contracts <profile_id>` maps current observation semantics to explicit allowed recovery actions and verification requirements under `.generated\<profile_id>\recovery-contracts\`.
 - `replay <profile_id>` renders the latest persisted plan artifact for a profile.
 - `replay-plan <artifact_path>` renders one persisted plan artifact.
 
