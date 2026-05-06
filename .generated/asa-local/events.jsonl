@@ -8,8 +8,3 @@
 {"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T09:53:20.656965+00:00"}
 {"event":"server_stopped","profile":"asa-local","timestamp":"2026-05-06T09:53:21.004402+00:00"}
 {"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T10:11:18.710268+00:00"}
-{"event":"server_started","profile":"asa-local","timestamp":"2026-05-06T13:59:41.688992+00:00"}
-{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T13:59:42.050704+00:00"}
-{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T13:59:42.051672+00:00","from":"UNKNOWN","to":"READY","reason":"ready_log_and_process_running"}
-{"event":"server_stopped","profile":"asa-local","timestamp":"2026-05-06T13:59:42.707813+00:00"}
-{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T13:59:49.236417+00:00","from":"READY","to":"STOPPED","reason":"ready_log_but_process_missing"}
