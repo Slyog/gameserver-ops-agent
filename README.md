@@ -42,6 +42,8 @@ The default profile lives at `server_profiles/asa-local.yaml`.
 
 Generated files are written under `.generated/<profile_id>/`.
 
+The runtime truth model is frozen in [docs/RUNTIME_SEMANTICS.md](docs/RUNTIME_SEMANTICS.md).
+
 ## State over Time (minimal)
 
 - `health` detects server readiness from ASA log signals.
