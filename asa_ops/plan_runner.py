@@ -147,6 +147,7 @@ def _write_plan_result(
     reason: str | None = None,
 ) -> Path:
     completed_at = _now()
+    observed_transitions = _observed_transitions(profile_id, started_at, completed_at)
     result = {
         "plan": plan_path,
         "profile": profile_id,
@@ -154,7 +155,8 @@ def _write_plan_result(
         "started_at": _format_timestamp(started_at),
         "completed_at": _format_timestamp(completed_at),
         "duration_seconds": round((completed_at - started_at).total_seconds(), 3),
-        "observed_transitions": _observed_transitions(profile_id, started_at, completed_at),
+        "observed_transitions": observed_transitions,
+        "runtime_summary": _runtime_summary(observed_transitions),
     }
     if failed_step is not None:
         result["failed_step"] = failed_step
@@ -197,6 +199,25 @@ def _observed_transitions(profile_id: str, started_at: datetime, completed_at: d
                 }
             )
     return transitions
+
+
+def _runtime_summary(observed_transitions: list[dict[str, str]]) -> dict[str, object]:
+    if observed_transitions:
+        started_in = observed_transitions[0]["from"]
+        ended_in = observed_transitions[-1]["to"]
+    else:
+        started_in = "UNKNOWN"
+        ended_in = "UNKNOWN"
+
+    return {
+        "started_in": started_in,
+        "ended_in": ended_in,
+        "transition_count": len(observed_transitions),
+        "became_ready": any(transition["to"] == "READY" for transition in observed_transitions),
+        "ended_ready": ended_in == "READY",
+        "ended_stopped": ended_in == "STOPPED",
+        "ended_not_ready": ended_in == "NOT_READY",
+    }
 
 
 def _parse_timestamp(value: str) -> datetime:

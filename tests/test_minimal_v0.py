@@ -215,6 +215,15 @@ class MinimalV0Tests(TestCase):
                 "completed_at": "2026-05-06T01:02:08.504000Z",
                 "duration_seconds": 5.504,
                 "observed_transitions": [],
+                "runtime_summary": {
+                    "started_in": "UNKNOWN",
+                    "ended_in": "UNKNOWN",
+                    "transition_count": 0,
+                    "became_ready": False,
+                    "ended_ready": False,
+                    "ended_stopped": False,
+                    "ended_not_ready": False,
+                },
                 "steps": [
                     {"name": "doctor", "status": "ok"},
                     {"name": "stop", "status": "ok"},
@@ -254,6 +263,15 @@ class MinimalV0Tests(TestCase):
                 "completed_at": "2026-05-06T01:02:04.255000Z",
                 "duration_seconds": 1.255,
                 "observed_transitions": [],
+                "runtime_summary": {
+                    "started_in": "UNKNOWN",
+                    "ended_in": "UNKNOWN",
+                    "transition_count": 0,
+                    "became_ready": False,
+                    "ended_ready": False,
+                    "ended_stopped": False,
+                    "ended_not_ready": False,
+                },
                 "failed_step": "health",
                 "steps": [
                     {"name": "doctor", "status": "ok"},
@@ -338,6 +356,18 @@ class MinimalV0Tests(TestCase):
             [transition["to"] for transition in result["observed_transitions"]],
             ["STARTING", "READY"],
         )
+        self.assertEqual(
+            result["runtime_summary"],
+            {
+                "started_in": "NO_LOGS",
+                "ended_in": "READY",
+                "transition_count": 2,
+                "became_ready": True,
+                "ended_ready": True,
+                "ended_stopped": False,
+                "ended_not_ready": False,
+            },
+        )
 
     def test_run_plan_result_ignores_unrelated_events(self):
         with TemporaryDirectory() as temp_dir:
@@ -373,6 +403,45 @@ class MinimalV0Tests(TestCase):
 
         self.assertEqual(len(result["observed_transitions"]), 1)
         self.assertEqual(result["observed_transitions"][0]["to"], "READY")
+
+    def test_run_plan_runtime_summary_derives_stopped(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
+            started_at = datetime(2026, 5, 6, 1, 2, 3, tzinfo=timezone.utc)
+            completed_at = datetime(2026, 5, 6, 1, 2, 8, tzinfo=timezone.utc)
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "stop"]}),
+                encoding="utf-8",
+            )
+            events_path = generated_root / "asa-local" / "events.jsonl"
+            events_path.parent.mkdir(parents=True)
+            events_path.write_text(
+                '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:05+00:00","from":"READY","to":"STOPPED","reason":"ready_log_but_process_missing"}\n',
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.plan_runner.doctor_profile", return_value="doctor output"):
+                with patch("asa_ops.plan_runner.stop_server", return_value="stop output"):
+                    with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                        with patch("asa_ops.plan_runner._now", side_effect=[started_at, completed_at]):
+                            run_plan(str(plan_path))
+
+            result_path = generated_root / "asa-local" / "plan-runs" / "2026-05-06T01-02-03Z.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            result["runtime_summary"],
+            {
+                "started_in": "READY",
+                "ended_in": "STOPPED",
+                "transition_count": 1,
+                "became_ready": False,
+                "ended_ready": False,
+                "ended_stopped": True,
+                "ended_not_ready": False,
+            },
+        )
 
     def test_run_plan_health_ready_continues_execution(self):
         with TemporaryDirectory() as temp_dir:
