@@ -502,6 +502,69 @@ Verdict:
 
 SUCCESS
 
+## Run #14 - Failure Plan Proof
+
+Goal:
+
+Prove that the deterministic plan runner stops safely when a health decision fails.
+
+Commands:
+
+```powershell
+python -m asa_ops stop asa-local
+python -m asa_ops run-plan plans/asa-health-fail.json
+dir .generated\asa-local\plan-runs
+type .generated\asa-local\plan-runs\2026-05-06T10-12-27.071240Z.json
+python -m unittest
+```
+
+Actual:
+
+```text
+[stop] profile=asa-local -> no running process found
+```
+
+```text
+[plan] loaded plans/asa-health-fail.json
+[plan] profile=asa-local
+[step 1/2] health
+[health] profile=asa-local -> READY
+[plan] failed at step 1: health
+```
+
+Result artifact:
+
+```json
+{
+  "plan": "plans/asa-health-fail.json",
+  "profile": "asa-local",
+  "status": "failed",
+  "started_at": "2026-05-06T10:12:27.071240Z",
+  "completed_at": "2026-05-06T10:12:27.072762Z",
+  "duration_seconds": 0.002,
+  "failed_step": "health",
+  "reason": "health_not_ready",
+  "steps": [
+    {
+      "name": "health",
+      "status": "failed"
+    }
+  ]
+}
+```
+
+Tests:
+
+```text
+Ran 46 tests in 0.216s
+
+OK
+```
+
+Verdict:
+
+SUCCESS
+
 ## Run #8 - Event emission
 
 Goal:

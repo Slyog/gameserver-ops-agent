@@ -52,7 +52,7 @@ def run_plan(plan_path: str | Path) -> str:
             raise PlanRunFailed("\n".join(lines))
         if output:
             lines.append(output)
-        reason = _failure_reason_for_step(step, output)
+        reason = _failure_reason_for_step(profile, step, output)
         if reason is not None:
             step_results.append({"name": step, "status": "failed"})
             _write_plan_result(display_path, profile.id, "failed", started_at, step_results, failed_step=step, reason=reason)
@@ -121,10 +121,12 @@ def _execute_step(profile: ServerProfile, step: str) -> str:
     raise ValueError(f"unknown plan step: {step}")
 
 
-def _failure_reason_for_step(step: str, output: str) -> str | None:
+def _failure_reason_for_step(profile: ServerProfile, step: str, output: str) -> str | None:
     if step != "health":
         return None
     if output.endswith("-> READY"):
+        if "-> running " not in status_server(profile):
+            return "health_not_ready"
         return None
     if output.endswith("-> STARTING"):
         return "health_not_ready"

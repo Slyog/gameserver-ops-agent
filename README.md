@@ -86,7 +86,7 @@ This is intentional:
 
 The plan runner is deterministic. It does not parse natural language, call AI, retry failed steps, run steps in parallel, or monitor anything in the background.
 
-It can make fixed adaptive decisions from observed runtime state. Today, `health` is a decision point: `READY` continues the plan, while `STARTING`, `NOT READY`, and `no logs available` fail the plan with `health_not_ready`.
+It can make fixed adaptive decisions from observed runtime state. Today, `health` is a decision point: in plan context, `READY` means the health log signal is present and the tracked process is running. `STARTING`, `NOT READY`, `no logs available`, and stale READY logs without a running process fail the plan with `health_not_ready`.
 
 Example plan:
 
@@ -106,6 +106,17 @@ python -m asa_ops run-plan plans/asa-smoke.json
 This is the future foundation for adaptive execution, but it is not an AI agent yet.
 
 Each plan run writes an append-only JSON result artifact under `.generated/<profile_id>/plan-runs/`. The artifact records the plan path, profile, timing fields, final status, and per-step status.
+
+## Controlled Failure
+
+The plan runner supports controlled failure. If a decision step such as `health` observes a non-ready state, the plan stops immediately and writes a failed result artifact with `failed_step` and `reason`.
+
+Example failure proof plan:
+
+```powershell
+python -m asa_ops stop asa-local
+python -m asa_ops run-plan plans/asa-health-fail.json
+```
 
 ## Roadmap (next steps)
 
