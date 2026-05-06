@@ -1,0 +1,40 @@
+{
+  "plan": "plans/asa-health-fail.json",
+  "profile": "asa-local",
+  "status": "failed",
+  "started_at": "2026-05-06T13:59:49.235467Z",
+  "completed_at": "2026-05-06T13:59:49.237778Z",
+  "duration_seconds": 0.002,
+  "observed_transitions": [
+    {
+      "timestamp": "2026-05-06T13:59:49.236417+00:00",
+      "from": "READY",
+      "to": "STOPPED",
+      "reason": "ready_log_but_process_missing"
+    }
+  ],
+  "runtime_summary": {
+    "started_in": "READY",
+    "ended_in": "STOPPED",
+    "transition_count": 1,
+    "became_ready": false,
+    "ended_ready": false,
+    "ended_stopped": true,
+    "ended_not_ready": false
+  },
+  "failure_summary": {
+    "failed": true,
+    "failed_step": "health",
+    "reason": "health_not_ready",
+    "runtime_ended_in": "STOPPED",
+    "became_ready_before_failure": false
+  },
+  "failed_step": "health",
+  "reason": "health_not_ready",
+  "steps": [
+    {
+      "name": "health",
+      "status": "failed"
+    }
+  ]
+}

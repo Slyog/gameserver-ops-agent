@@ -1,0 +1,62 @@
+{
+  "plan": "plans/asa-smoke.json",
+  "profile": "asa-local",
+  "status": "completed",
+  "started_at": "2026-05-06T13:59:40.914140Z",
+  "completed_at": "2026-05-06T13:59:42.708382Z",
+  "duration_seconds": 1.794,
+  "observed_transitions": [
+    {
+      "timestamp": "2026-05-06T13:59:42.051672+00:00",
+      "from": "UNKNOWN",
+      "to": "READY",
+      "reason": "ready_log_and_process_running"
+    }
+  ],
+  "runtime_summary": {
+    "started_in": "UNKNOWN",
+    "ended_in": "READY",
+    "transition_count": 1,
+    "became_ready": true,
+    "ended_ready": true,
+    "ended_stopped": false,
+    "ended_not_ready": false
+  },
+  "failure_summary": {
+    "failed": false,
+    "failed_step": null,
+    "reason": null,
+    "runtime_ended_in": "READY",
+    "became_ready_before_failure": false
+  },
+  "steps": [
+    {
+      "name": "doctor",
+      "status": "ok"
+    },
+    {
+      "name": "generate",
+      "status": "ok"
+    },
+    {
+      "name": "config",
+      "status": "ok"
+    },
+    {
+      "name": "start",
+      "status": "ok"
+    },
+    {
+      "name": "health",
+      "status": "ok"
+    },
+    {
+      "name": "timeline",
+      "status": "ok"
+    },
+    {
+      "name": "stop",
+      "status": "ok"
+    }
+  ]
+}

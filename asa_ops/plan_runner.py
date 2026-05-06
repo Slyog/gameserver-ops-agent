@@ -47,7 +47,7 @@ def run_plan(plan_path: str | Path) -> str:
             output = _execute_step(profile, step)
         except Exception:
             step_results.append({"name": step, "status": "failed"})
-            _write_plan_result(display_path, profile.id, "failed", started_at, step_results, failed_step=step)
+            _write_plan_result(display_path, profile.id, "failed", started_at, step_results, failed_step=step, reason="step_failed")
             lines.append(f"[plan] failed at step {index}: {step}")
             raise PlanRunFailed("\n".join(lines))
         if output:
@@ -148,6 +148,7 @@ def _write_plan_result(
 ) -> Path:
     completed_at = _now()
     observed_transitions = _observed_transitions(profile_id, started_at, completed_at)
+    runtime_summary = _runtime_summary(observed_transitions)
     result = {
         "plan": plan_path,
         "profile": profile_id,
@@ -156,7 +157,8 @@ def _write_plan_result(
         "completed_at": _format_timestamp(completed_at),
         "duration_seconds": round((completed_at - started_at).total_seconds(), 3),
         "observed_transitions": observed_transitions,
-        "runtime_summary": _runtime_summary(observed_transitions),
+        "runtime_summary": runtime_summary,
+        "failure_summary": _failure_summary(status, failed_step, reason, runtime_summary),
     }
     if failed_step is not None:
         result["failed_step"] = failed_step
@@ -217,6 +219,22 @@ def _runtime_summary(observed_transitions: list[dict[str, str]]) -> dict[str, ob
         "ended_ready": ended_in == "READY",
         "ended_stopped": ended_in == "STOPPED",
         "ended_not_ready": ended_in == "NOT_READY",
+    }
+
+
+def _failure_summary(
+    status: str,
+    failed_step: str | None,
+    reason: str | None,
+    runtime_summary: dict[str, object],
+) -> dict[str, object]:
+    failed = status == "failed"
+    return {
+        "failed": failed,
+        "failed_step": failed_step if failed else None,
+        "reason": reason if failed else None,
+        "runtime_ended_in": runtime_summary.get("ended_in", "UNKNOWN"),
+        "became_ready_before_failure": failed and runtime_summary.get("became_ready") is True,
     }
 
 

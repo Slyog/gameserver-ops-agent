@@ -224,6 +224,13 @@ class MinimalV0Tests(TestCase):
                     "ended_stopped": False,
                     "ended_not_ready": False,
                 },
+                "failure_summary": {
+                    "failed": False,
+                    "failed_step": None,
+                    "reason": None,
+                    "runtime_ended_in": "UNKNOWN",
+                    "became_ready_before_failure": False,
+                },
                 "steps": [
                     {"name": "doctor", "status": "ok"},
                     {"name": "stop", "status": "ok"},
@@ -273,6 +280,14 @@ class MinimalV0Tests(TestCase):
                     "ended_not_ready": False,
                 },
                 "failed_step": "health",
+                "reason": "step_failed",
+                "failure_summary": {
+                    "failed": True,
+                    "failed_step": "health",
+                    "reason": "step_failed",
+                    "runtime_ended_in": "UNKNOWN",
+                    "became_ready_before_failure": False,
+                },
                 "steps": [
                     {"name": "doctor", "status": "ok"},
                     {"name": "health", "status": "failed"},
@@ -440,6 +455,87 @@ class MinimalV0Tests(TestCase):
                 "ended_ready": False,
                 "ended_stopped": True,
                 "ended_not_ready": False,
+            },
+        )
+        self.assertEqual(result["failure_summary"]["runtime_ended_in"], "STOPPED")
+
+    def test_run_plan_failure_summary_records_health_failure(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
+            started_at = datetime(2026, 5, 6, 1, 2, 3, tzinfo=timezone.utc)
+            completed_at = datetime(2026, 5, 6, 1, 2, 8, tzinfo=timezone.utc)
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["health", "timeline"]}),
+                encoding="utf-8",
+            )
+            events_path = generated_root / "asa-local" / "events.jsonl"
+            events_path.parent.mkdir(parents=True)
+            events_path.write_text(
+                '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:05+00:00","from":"READY","to":"STOPPED","reason":"ready_log_but_process_missing"}\n',
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.plan_runner.health_server", return_value="[health] profile=asa-local -> READY"):
+                with patch("asa_ops.plan_runner.status_server", return_value="[status] profile=asa-local -> no process tracked"):
+                    with patch("asa_ops.plan_runner.timeline_server", return_value="timeline output"):
+                        with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                            with patch("asa_ops.plan_runner._now", side_effect=[started_at, completed_at]):
+                                with self.assertRaises(PlanRunFailed):
+                                    run_plan(str(plan_path))
+
+            result_path = generated_root / "asa-local" / "plan-runs" / "2026-05-06T01-02-03Z.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(result["failed_step"], "health")
+        self.assertEqual(result["reason"], "health_not_ready")
+        self.assertEqual(
+            result["failure_summary"],
+            {
+                "failed": True,
+                "failed_step": "health",
+                "reason": "health_not_ready",
+                "runtime_ended_in": "STOPPED",
+                "became_ready_before_failure": False,
+            },
+        )
+
+    def test_run_plan_failure_summary_marks_ready_before_failure(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
+            started_at = datetime(2026, 5, 6, 1, 2, 3, tzinfo=timezone.utc)
+            completed_at = datetime(2026, 5, 6, 1, 2, 8, tzinfo=timezone.utc)
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["health", "timeline"]}),
+                encoding="utf-8",
+            )
+            events_path = generated_root / "asa-local" / "events.jsonl"
+            events_path.parent.mkdir(parents=True)
+            events_path.write_text(
+                '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:05+00:00","from":"UNKNOWN","to":"READY","reason":"ready_log_and_process_running"}\n',
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.plan_runner.health_server", return_value="[health] profile=asa-local -> READY"):
+                with patch("asa_ops.plan_runner.status_server", return_value="[status] profile=asa-local -> running (pid=12345)"):
+                    with patch("asa_ops.plan_runner.timeline_server", side_effect=RuntimeError("timeline failed")):
+                        with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                            with patch("asa_ops.plan_runner._now", side_effect=[started_at, completed_at]):
+                                with self.assertRaises(PlanRunFailed):
+                                    run_plan(str(plan_path))
+
+            result_path = generated_root / "asa-local" / "plan-runs" / "2026-05-06T01-02-03Z.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            result["failure_summary"],
+            {
+                "failed": True,
+                "failed_step": "timeline",
+                "reason": "step_failed",
+                "runtime_ended_in": "READY",
+                "became_ready_before_failure": True,
             },
         )
 
