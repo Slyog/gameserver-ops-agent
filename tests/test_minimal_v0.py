@@ -113,6 +113,7 @@ class MinimalV0Tests(TestCase):
     def test_run_plan_executes_steps_in_order(self):
         with TemporaryDirectory() as temp_dir:
             plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
             plan_path.write_text(
                 json.dumps({"profile": "asa-local", "steps": ["doctor", "generate", "config", "stop"]}),
                 encoding="utf-8",
@@ -139,7 +140,8 @@ class MinimalV0Tests(TestCase):
                 with patch("asa_ops.plan_runner.generate_start_script", side_effect=generate):
                     with patch("asa_ops.plan_runner.generate_config", side_effect=config):
                         with patch("asa_ops.plan_runner.stop_server", side_effect=stop):
-                            output = run_plan(str(plan_path))
+                            with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                                output = run_plan(str(plan_path))
 
         self.assertEqual(calls, ["doctor", "generate", "config", "stop"])
         self.assertIn(f"[plan] loaded {plan_path}", output)
@@ -150,6 +152,7 @@ class MinimalV0Tests(TestCase):
     def test_run_plan_failure_stops_remaining_steps(self):
         with TemporaryDirectory() as temp_dir:
             plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
             plan_path.write_text(
                 json.dumps({"profile": "asa-local", "steps": ["doctor", "start", "stop"]}),
                 encoding="utf-8",
@@ -171,14 +174,82 @@ class MinimalV0Tests(TestCase):
             with patch("asa_ops.plan_runner.doctor_profile", side_effect=doctor):
                 with patch("asa_ops.plan_runner.start_server", side_effect=start):
                     with patch("asa_ops.plan_runner.stop_server", side_effect=stop):
-                        with self.assertRaises(PlanRunFailed) as error:
-                            run_plan(str(plan_path))
+                        with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                            with self.assertRaises(PlanRunFailed) as error:
+                                run_plan(str(plan_path))
 
         self.assertEqual(calls, ["doctor", "start"])
         output = error.exception.output
         self.assertIn("[plan] failed at step 2: start", output)
         self.assertNotIn("[step 3/3] stop", output)
         self.assertNotIn("[plan] completed", output)
+
+    def test_run_plan_writes_completed_result_artifact(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
+            timestamp = "20260506T010203.000004Z"
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "stop"]}),
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.plan_runner.doctor_profile", return_value="doctor output"):
+                with patch("asa_ops.plan_runner.stop_server", return_value="stop output"):
+                    with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                        with patch("asa_ops.plan_runner._timestamp_for_filename", return_value=timestamp):
+                            run_plan(str(plan_path))
+
+            result_path = generated_root / "asa-local" / "plan-runs" / f"{timestamp}.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            result,
+            {
+                "plan": str(plan_path),
+                "profile": "asa-local",
+                "status": "completed",
+                "steps": [
+                    {"name": "doctor", "status": "ok"},
+                    {"name": "stop", "status": "ok"},
+                ],
+            },
+        )
+
+    def test_run_plan_writes_failed_result_artifact(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
+            timestamp = "20260506T010203.000005Z"
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "health", "stop"]}),
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.plan_runner.doctor_profile", return_value="doctor output"):
+                with patch("asa_ops.plan_runner.health_server", side_effect=RuntimeError("health failed")):
+                    with patch("asa_ops.plan_runner.stop_server", return_value="stop output"):
+                        with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                            with patch("asa_ops.plan_runner._timestamp_for_filename", return_value=timestamp):
+                                with self.assertRaises(PlanRunFailed):
+                                    run_plan(str(plan_path))
+
+            result_path = generated_root / "asa-local" / "plan-runs" / f"{timestamp}.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            result,
+            {
+                "plan": str(plan_path),
+                "profile": "asa-local",
+                "status": "failed",
+                "failed_step": "health",
+                "steps": [
+                    {"name": "doctor", "status": "ok"},
+                    {"name": "health", "status": "failed"},
+                ],
+            },
+        )
 
     def test_generates_minimal_start_script(self):
         profile = load_profile("asa-local")

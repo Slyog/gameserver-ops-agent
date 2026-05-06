@@ -1,14 +1,11 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
 
 from .profile import ServerProfile, load_profile
-from .server import doctor_profile, generate_config, generate_start_script, health_server, read_logs, start_server, status_server, stop_server, timeline_server
-
-
-PlanStep = Callable[[ServerProfile], str]
+from .server import GENERATED_ROOT, doctor_profile, generate_config, generate_start_script, health_server, read_logs, start_server, status_server, stop_server, timeline_server
 
 
 ALLOWED_STEPS = {
@@ -42,16 +39,21 @@ def run_plan(plan_path: str | Path) -> str:
     ]
 
     total = len(steps)
+    step_results = []
     for index, step in enumerate(steps, start=1):
         lines.append(f"[step {index}/{total}] {step}")
         try:
             output = _execute_step(profile, step)
         except Exception:
+            step_results.append({"name": step, "status": "failed"})
+            _write_plan_result(display_path, profile.id, "failed", step_results, failed_step=step)
             lines.append(f"[plan] failed at step {index}: {step}")
             raise PlanRunFailed("\n".join(lines))
+        step_results.append({"name": step, "status": "ok"})
         if output:
             lines.append(output)
 
+    _write_plan_result(display_path, profile.id, "completed", step_results)
     lines.append("[plan] completed")
     return "\n".join(lines)
 
@@ -110,3 +112,30 @@ def _execute_step(profile: ServerProfile, step: str) -> str:
     if step == "stop":
         return stop_server(profile)
     raise ValueError(f"unknown plan step: {step}")
+
+
+def _write_plan_result(
+    plan_path: str,
+    profile_id: str,
+    status: str,
+    steps: list[dict[str, str]],
+    failed_step: str | None = None,
+) -> Path:
+    result = {
+        "plan": plan_path,
+        "profile": profile_id,
+        "status": status,
+    }
+    if failed_step is not None:
+        result["failed_step"] = failed_step
+    result["steps"] = steps
+
+    result_dir = GENERATED_ROOT / profile_id / "plan-runs"
+    result_dir.mkdir(parents=True, exist_ok=True)
+    result_path = result_dir / f"{_timestamp_for_filename()}.json"
+    result_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result_path
+
+
+def _timestamp_for_filename() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")

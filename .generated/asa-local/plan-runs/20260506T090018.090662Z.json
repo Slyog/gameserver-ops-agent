@@ -1,0 +1,35 @@
+{
+  "plan": "plans/asa-smoke.json",
+  "profile": "asa-local",
+  "status": "completed",
+  "steps": [
+    {
+      "name": "doctor",
+      "status": "ok"
+    },
+    {
+      "name": "generate",
+      "status": "ok"
+    },
+    {
+      "name": "config",
+      "status": "ok"
+    },
+    {
+      "name": "start",
+      "status": "ok"
+    },
+    {
+      "name": "health",
+      "status": "ok"
+    },
+    {
+      "name": "timeline",
+      "status": "ok"
+    },
+    {
+      "name": "stop",
+      "status": "ok"
+    }
+  ]
+}
