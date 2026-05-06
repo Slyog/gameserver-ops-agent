@@ -154,6 +154,7 @@ def _write_plan_result(
         "started_at": _format_timestamp(started_at),
         "completed_at": _format_timestamp(completed_at),
         "duration_seconds": round((completed_at - started_at).total_seconds(), 3),
+        "observed_transitions": _observed_transitions(profile_id, started_at, completed_at),
     }
     if failed_step is not None:
         result["failed_step"] = failed_step
@@ -170,6 +171,36 @@ def _write_plan_result(
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _observed_transitions(profile_id: str, started_at: datetime, completed_at: datetime) -> list[dict[str, str]]:
+    events_path = GENERATED_ROOT / profile_id / "events.jsonl"
+    if not events_path.exists():
+        return []
+
+    transitions = []
+    for raw_line in events_path.read_text(encoding="utf-8").splitlines():
+        event = json.loads(raw_line)
+        if event.get("event") != "health_transition":
+            continue
+        timestamp = event.get("timestamp")
+        if not isinstance(timestamp, str):
+            continue
+        event_time = _parse_timestamp(timestamp)
+        if started_at <= event_time <= completed_at:
+            transitions.append(
+                {
+                    "timestamp": timestamp,
+                    "from": str(event.get("from", "")),
+                    "to": str(event.get("to", "")),
+                    "reason": str(event.get("reason", "")),
+                }
+            )
+    return transitions
+
+
+def _parse_timestamp(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
 def _format_timestamp(value: datetime) -> str:

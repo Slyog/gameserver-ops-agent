@@ -108,7 +108,7 @@ python -m asa_ops run-plan plans/asa-smoke.json
 
 This is the future foundation for adaptive execution, but it is not an AI agent yet.
 
-Each plan run writes an append-only JSON result artifact under `.generated/<profile_id>/plan-runs/`. The artifact records the plan path, profile, timing fields, final status, and per-step status.
+Each plan run writes an append-only JSON result artifact under `.generated/<profile_id>/plan-runs/`. The artifact records the plan path, profile, timing fields, final status, per-step status, and health transitions observed during that plan's time window.
 
 ## Health Transitions
 
