@@ -18,6 +18,7 @@ from asa_ops.query_runs import query_runs
 from asa_ops.replay import replay_plan, replay_profile
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 from asa_ops.stats import runtime_statistics
+from asa_ops.trends import runtime_trends
 
 
 class MinimalV0Tests(TestCase):
@@ -607,6 +608,136 @@ class MinimalV0Tests(TestCase):
 
         self.assertEqual(exit_code, 0)
         self.assertIn("RUNTIME STATISTICS", stdout.getvalue())
+        self.assertEqual(before, after)
+
+    def test_trends_streak_calculations_work(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_trends_index(temp_dir)
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                output = runtime_trends("asa-local")
+
+        self.assertIn("consecutive_successes: 2", output)
+        self.assertIn("consecutive_failures: 0", output)
+
+    def test_trends_recent_success_rates_work(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_trends_index(temp_dir)
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                output = runtime_trends("asa-local")
+
+        self.assertIn("success_rate_last_5: 60.0", output)
+        self.assertIn("success_rate_last_10: 70.0", output)
+
+    def test_trends_health_failure_counts_work(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_trends_index(temp_dir)
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                output = runtime_trends("asa-local")
+
+        self.assertIn("health_check_failures_last_5: 2", output)
+        self.assertIn("health_check_failures_last_10: 2", output)
+
+    def test_trends_failures_increasing_logic_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_trends_index(temp_dir)
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                output = runtime_trends("asa-local")
+
+        self.assertIn("failures_increasing: true", output)
+        self.assertIn("failures_decreasing: false", output)
+
+    def test_trends_failures_decreasing_logic_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_decreasing_trends_index(temp_dir)
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                output = runtime_trends("asa-local")
+
+        self.assertIn("failures_increasing: false", output)
+        self.assertIn("failures_decreasing: true", output)
+
+    def test_trends_unstable_runtime_pattern_logic_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_trends_index(temp_dir)
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                output = runtime_trends("asa-local")
+
+        self.assertIn("unstable_runtime_pattern: true", output)
+        self.assertIn("stable_success_pattern: false", output)
+
+    def test_trends_missing_index_works_from_artifacts(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            ready = _sample_plan_artifact()
+            ready["failure_summary"]["runtime_ended_in"] = "READY"
+            ready["outcome"] = {
+                "status": "success",
+                "classification": "became_ready",
+                "explanation": "Plan completed and runtime ended READY",
+            }
+            failed = _sample_plan_artifact()
+            failed["failure_summary"]["runtime_ended_in"] = "NOT_READY"
+            failed["outcome"] = {
+                "status": "failed",
+                "classification": "health_check_failed",
+                "explanation": "Plan failed because runtime was not READY",
+            }
+            (plan_runs / "2026-05-06T01-02-04.000000Z.json").write_text(json.dumps(ready) + "\n", encoding="utf-8")
+            (plan_runs / "2026-05-06T01-02-03.000000Z.json").write_text(json.dumps(failed) + "\n", encoding="utf-8")
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                output = runtime_trends("asa-local")
+
+        self.assertIn("status: success", output)
+        self.assertIn("classification: became_ready", output)
+        self.assertIn("runtime_end_state: READY", output)
+        self.assertIn("success_rate_last_5: 50.0", output)
+        self.assertFalse((plan_runs / "index.json").exists())
+
+    def test_trends_empty_history_case_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                output = runtime_trends("asa-local")
+
+        self.assertEqual(output, "no persisted runtime history found")
+
+    def test_trends_command_is_read_only(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_trends_index(temp_dir)
+            profile_root = generated_root / "asa-local"
+            events_path = profile_root / "events.jsonl"
+            state_path = profile_root / "health-state.json"
+            index_path = profile_root / "plan-runs" / "index.json"
+            events_path.write_text('{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T01:02:03Z"}\n', encoding="utf-8")
+            state_path.write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+            before = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+                index_path: index_path.read_text(encoding="utf-8"),
+            }
+            stdout = StringIO()
+
+            with patch("asa_ops.trends.GENERATED_ROOT", generated_root):
+                with redirect_stdout(stdout):
+                    exit_code = main(["trends", "asa-local"])
+
+            after = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+                index_path: index_path.read_text(encoding="utf-8"),
+            }
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("RUNTIME TRENDS", stdout.getvalue())
         self.assertEqual(before, after)
 
     def test_run_plan_rejects_invalid_plan_file(self):
@@ -2065,6 +2196,72 @@ def _write_stats_index(temp_dir):
                     _stats_index_entry("run-2.json", "success", "completed_without_transitions", "NO_LOGS", 2.0),
                     _stats_index_entry("run-1.json", "failed", "failed", None, None),
                 ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return generated_root
+
+
+def _trend_index_entry(artifact, status, classification, runtime_ended_in):
+    return {
+        "artifact": artifact,
+        "started_at": "2026-05-06T01:02:03Z",
+        "completed_at": "2026-05-06T01:02:08Z",
+        "duration_seconds": 1.0,
+        "status": status,
+        "classification": classification,
+        "runtime_ended_in": runtime_ended_in,
+    }
+
+
+def _write_trends_index(temp_dir):
+    return _write_trends_entries(
+        temp_dir,
+        [
+            _trend_index_entry("run-10.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-9.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-8.json", "failed", "health_check_failed", "NOT_READY"),
+            _trend_index_entry("run-7.json", "failed", "health_check_failed", "STOPPED"),
+            _trend_index_entry("run-6.json", "success", "completed", "STARTING"),
+            _trend_index_entry("run-5.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-4.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-3.json", "success", "completed_without_transitions", "UNKNOWN"),
+            _trend_index_entry("run-2.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-1.json", "failed", "failed", "NO_LOGS"),
+        ],
+    )
+
+
+def _write_decreasing_trends_index(temp_dir):
+    return _write_trends_entries(
+        temp_dir,
+        [
+            _trend_index_entry("run-10.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-9.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-8.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-7.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-6.json", "failed", "health_check_failed", "NOT_READY"),
+            _trend_index_entry("run-5.json", "failed", "health_check_failed", "NOT_READY"),
+            _trend_index_entry("run-4.json", "failed", "failed", "STOPPED"),
+            _trend_index_entry("run-3.json", "success", "became_ready", "READY"),
+            _trend_index_entry("run-2.json", "failed", "runtime_stopped", "STOPPED"),
+            _trend_index_entry("run-1.json", "success", "became_ready", "READY"),
+        ],
+    )
+
+
+def _write_trends_entries(temp_dir, entries):
+    generated_root = Path(temp_dir) / "generated"
+    plan_runs = generated_root / "asa-local" / "plan-runs"
+    plan_runs.mkdir(parents=True)
+    (plan_runs / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:02:09Z",
+                "artifacts": entries,
             }
         )
         + "\n",

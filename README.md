@@ -27,6 +27,7 @@ python -m asa_ops run-plan plans/asa-smoke.json
 python -m asa_ops rebuild-index asa-local
 python -m asa_ops query-runs asa-local
 python -m asa_ops stats asa-local
+python -m asa_ops trends asa-local
 python -m asa_ops replay asa-local
 python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 ```
@@ -45,6 +46,7 @@ python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 - `rebuild-index` rebuilds the local plan artifact index from persisted artifacts.
 - `query-runs` lists and filters persisted plan artifacts without executing server actions.
 - `stats` aggregates persisted plan artifacts into deterministic runtime statistics.
+- `trends` derives deterministic operational trend signals from persisted plan artifacts.
 - `replay` renders persisted runtime history without executing server actions.
 - `replay-plan` renders one persisted plan artifact without executing server actions.
 
@@ -99,6 +101,7 @@ This is intentional:
 - `rebuild-index <profile_id>` writes `.generated\<profile_id>\plan-runs\index.json` from existing plan artifacts.
 - `query-runs <profile_id>` reads indexed plan artifacts and filters them with `--status`, `--classification`, `--ended-in`, and `--limit`.
 - `stats <profile_id>` aggregates indexed plan artifacts into local deterministic runtime statistics.
+- `trends <profile_id>` derives deterministic recent-history trend signals from indexed plan artifacts.
 - `replay <profile_id>` renders the latest persisted plan artifact for a profile.
 - `replay-plan <artifact_path>` renders one persisted plan artifact.
 
