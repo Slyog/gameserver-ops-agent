@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from .artifact_index import rebuild_index
 from .plan_runner import PlanRunFailed, run_plan
 from .profile import load_profile
 from .replay import replay_plan, replay_profile
@@ -26,6 +27,9 @@ def build_parser() -> argparse.ArgumentParser:
     replay_plan_parser = subparsers.add_parser("replay-plan")
     replay_plan_parser.add_argument("artifact_path")
 
+    rebuild_index_parser = subparsers.add_parser("rebuild-index")
+    rebuild_index_parser.add_argument("profile_id")
+
     return parser
 
 
@@ -48,6 +52,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "replay-plan":
         print(replay_plan(args.artifact_path))
+        return 0
+
+    if args.command == "rebuild-index":
+        index_path = rebuild_index(args.profile_id)
+        print(f"[index] profile={args.profile_id} -> wrote {index_path}")
         return 0
 
     if args.command == "doctor":

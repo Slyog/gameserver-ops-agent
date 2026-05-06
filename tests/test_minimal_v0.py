@@ -9,6 +9,7 @@ from unittest.mock import patch
 from contextlib import redirect_stderr
 from types import SimpleNamespace
 
+from asa_ops.artifact_index import rebuild_index
 from asa_ops.cli import main
 from asa_ops.plan_runner import PlanRunFailed, run_plan
 from asa_ops.profile import Runtime, load_profile
@@ -164,6 +165,45 @@ class MinimalV0Tests(TestCase):
         self.assertIn("artifact: " + str(plan_runs / "2026-05-06T01-02-06.000000Z.json"), output)
         self.assertIn("classification: became_ready", output)
 
+    def test_replay_uses_index_when_present(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            artifact = _sample_plan_artifact()
+            artifact["outcome"]["classification"] = "from_index"
+            artifact_path = plan_runs / "2026-05-06T01-02-03.000000Z.json"
+            artifact_path.write_text(json.dumps(artifact) + "\n", encoding="utf-8")
+            index_path = plan_runs / "index.json"
+            index_path.write_text(
+                json.dumps(
+                    {
+                        "profile": "asa-local",
+                        "generated_at": "2026-05-06T01:02:04Z",
+                        "artifacts": [
+                            {
+                                "artifact": artifact_path.name,
+                                "started_at": "2026-05-06T01:02:03Z",
+                                "completed_at": "2026-05-06T01:02:08Z",
+                                "duration_seconds": 5.0,
+                                "status": "success",
+                                "classification": "from_index",
+                                "runtime_ended_in": "READY",
+                            }
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.replay.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.artifact_index.GENERATED_ROOT", generated_root):
+                    output = replay_profile("asa-local")
+
+        self.assertIn("artifact: " + str(artifact_path), output)
+        self.assertIn("classification: from_index", output)
+
     def test_replay_does_not_mutate_runtime_files(self):
         with TemporaryDirectory() as temp_dir:
             generated_root = Path(temp_dir) / "generated"
@@ -193,6 +233,74 @@ class MinimalV0Tests(TestCase):
             }
 
         self.assertEqual(before, after)
+
+    def test_rebuild_index_writes_sorted_artifacts_newest_first(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            older = _sample_plan_artifact()
+            older["started_at"] = "2026-05-06T01:02:03Z"
+            older["outcome"]["classification"] = "older"
+            newer = _sample_plan_artifact()
+            newer["started_at"] = "2026-05-06T01:02:04Z"
+            newer["outcome"]["classification"] = "newer"
+            (plan_runs / "2026-05-06T01-02-03.000000Z.json").write_text(json.dumps(older) + "\n", encoding="utf-8")
+            (plan_runs / "2026-05-06T01-02-04.000000Z.json").write_text(json.dumps(newer) + "\n", encoding="utf-8")
+
+            with patch("asa_ops.artifact_index.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.artifact_index._now_timestamp", return_value="2026-05-06T01:02:05Z"):
+                    index_path = rebuild_index("asa-local")
+                    index = json.loads(index_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(index["profile"], "asa-local")
+        self.assertEqual(index["generated_at"], "2026-05-06T01:02:05Z")
+        self.assertEqual(
+            [artifact["artifact"] for artifact in index["artifacts"]],
+            ["2026-05-06T01-02-04.000000Z.json", "2026-05-06T01-02-03.000000Z.json"],
+        )
+        self.assertEqual(index["artifacts"][0]["classification"], "newer")
+
+    def test_rebuild_index_ignores_index_json(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            (plan_runs / "2026-05-06T01-02-03.000000Z.json").write_text(json.dumps(_sample_plan_artifact()) + "\n", encoding="utf-8")
+            (plan_runs / "index.json").write_text('{"artifacts":[{"artifact":"old.json"}]}\n', encoding="utf-8")
+
+            with patch("asa_ops.artifact_index.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.artifact_index._now_timestamp", return_value="2026-05-06T01:02:05Z"):
+                    index = json.loads(rebuild_index("asa-local").read_text(encoding="utf-8"))
+
+        self.assertEqual(len(index["artifacts"]), 1)
+        self.assertEqual(index["artifacts"][0]["artifact"], "2026-05-06T01-02-03.000000Z.json")
+
+    def test_rebuild_index_handles_no_artifacts(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.artifact_index.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.artifact_index._now_timestamp", return_value="2026-05-06T01:02:05Z"):
+                    index = json.loads(rebuild_index("asa-local").read_text(encoding="utf-8"))
+
+        self.assertEqual(index["artifacts"], [])
+
+    def test_rebuild_index_is_deterministic_with_fixed_time(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            (plan_runs / "2026-05-06T01-02-03.000000Z.json").write_text(json.dumps(_sample_plan_artifact()) + "\n", encoding="utf-8")
+
+            with patch("asa_ops.artifact_index.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.artifact_index._now_timestamp", return_value="2026-05-06T01:02:05Z"):
+                    first_path = rebuild_index("asa-local")
+                    first = first_path.read_text(encoding="utf-8")
+                    second_path = rebuild_index("asa-local")
+                    second = second_path.read_text(encoding="utf-8")
+
+        self.assertEqual(first, second)
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
@@ -354,6 +462,30 @@ class MinimalV0Tests(TestCase):
                 ],
             },
         )
+
+    def test_run_plan_updates_artifact_index(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
+            started_at = datetime(2026, 5, 6, 1, 2, 3, tzinfo=timezone.utc)
+            completed_at = datetime(2026, 5, 6, 1, 2, 4, tzinfo=timezone.utc)
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "stop"]}),
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.plan_runner.doctor_profile", return_value="doctor output"):
+                with patch("asa_ops.plan_runner.stop_server", return_value="stop output"):
+                    with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                        with patch("asa_ops.artifact_index.GENERATED_ROOT", generated_root):
+                            with patch("asa_ops.plan_runner._now", side_effect=[started_at, completed_at]):
+                                with patch("asa_ops.artifact_index._now_timestamp", return_value="2026-05-06T01:02:05Z"):
+                                    run_plan(str(plan_path))
+
+            index_path = generated_root / "asa-local" / "plan-runs" / "index.json"
+            index = json.loads(index_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(index["artifacts"][0]["artifact"], "2026-05-06T01-02-03Z.json")
 
     def test_run_plan_writes_failed_result_artifact(self):
         with TemporaryDirectory() as temp_dir:

@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .artifact_index import rebuild_index
 from .profile import ServerProfile, load_profile
 from .server import GENERATED_ROOT, doctor_profile, generate_config, generate_start_script, health_server, read_logs, start_server, status_server, stop_server, timeline_server
 
@@ -172,6 +173,7 @@ def _write_plan_result(
     result_dir.mkdir(parents=True, exist_ok=True)
     result_path = result_dir / f"{_timestamp_for_filename(started_at)}.json"
     result_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    rebuild_index(profile_id, GENERATED_ROOT)
     return result_path
 
 

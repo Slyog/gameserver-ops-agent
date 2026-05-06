@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .artifact_index import latest_artifact_from_index
 from .server import GENERATED_ROOT
 
 
@@ -12,7 +13,9 @@ def replay_profile(profile_id: str) -> str:
     profile_root = GENERATED_ROOT / profile_id
     events_path = profile_root / "events.jsonl"
     plan_runs_dir = profile_root / "plan-runs"
-    latest_artifact = _latest_plan_artifact(plan_runs_dir)
+    latest_artifact = latest_artifact_from_index(profile_id, GENERATED_ROOT)
+    if latest_artifact is None:
+        latest_artifact = _latest_plan_artifact(plan_runs_dir)
 
     if not events_path.exists() and latest_artifact is None:
         return f"[replay] profile={profile_id} -> no persisted runtime history found"
