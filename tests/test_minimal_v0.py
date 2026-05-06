@@ -13,6 +13,7 @@ from asa_ops.cli import main
 from asa_ops.plan_runner import PlanRunFailed, run_plan
 from asa_ops.profile import Runtime, load_profile
 from asa_ops.presets import format_game_user_settings, merge_presets
+from asa_ops.replay import replay_plan, replay_profile
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 
 
@@ -81,6 +82,117 @@ class MinimalV0Tests(TestCase):
             "TamingSpeedMultiplier=5\n",
         )
         self.assertEqual(first, second)
+
+    def test_replay_plan_renders_artifact_deterministically(self):
+        with TemporaryDirectory() as temp_dir:
+            artifact_path = Path(temp_dir) / "plan.json"
+            artifact_path.write_text(json.dumps(_sample_plan_artifact()) + "\n", encoding="utf-8")
+
+            output = replay_plan(artifact_path)
+
+        self.assertEqual(
+            output,
+            "\n".join(
+                [
+                    "PLAN REPLAY",
+                    "-----------",
+                    "profile: asa-local",
+                    f"artifact: {artifact_path}",
+                    "",
+                    "METADATA",
+                    "--------",
+                    "started_at: 2026-05-06T01:02:03Z",
+                    "completed_at: 2026-05-06T01:02:08Z",
+                    "duration_seconds: 5.0",
+                    "",
+                    "STEPS",
+                    "-----",
+                    "doctor: OK",
+                    "health: OK",
+                    "",
+                    "TRANSITIONS",
+                    "-----------",
+                    "UNKNOWN -> READY",
+                    "reason: ready_log_and_process_running",
+                    "",
+                    "RUNTIME SUMMARY",
+                    "---------------",
+                    "ended_in: READY",
+                    "transition_count: 1",
+                    "became_ready: true",
+                    "",
+                    "FAILURE SUMMARY",
+                    "---------------",
+                    "failed: false",
+                    "failed_step: null",
+                    "reason: null",
+                    "runtime_ended_in: READY",
+                    "",
+                    "OUTCOME",
+                    "-------",
+                    "status: success",
+                    "classification: became_ready",
+                    "explanation: Plan completed and runtime ended READY",
+                ]
+            ),
+        )
+
+    def test_replay_handles_missing_profile_history(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.replay.GENERATED_ROOT", generated_root):
+                output = replay_profile("asa-local")
+
+        self.assertEqual(output, "[replay] profile=asa-local -> no persisted runtime history found")
+
+    def test_replay_selects_latest_plan_artifact(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            older = _sample_plan_artifact(profile="asa-local")
+            older["outcome"]["classification"] = "completed_without_transitions"
+            newer = _sample_plan_artifact(profile="asa-local")
+            newer["outcome"]["classification"] = "became_ready"
+            (plan_runs / "20260506T010205.000000Z.json").write_text(json.dumps(older) + "\n", encoding="utf-8")
+            (plan_runs / "2026-05-06T01-02-06.000000Z.json").write_text(json.dumps(newer) + "\n", encoding="utf-8")
+
+            with patch("asa_ops.replay.GENERATED_ROOT", generated_root):
+                output = replay_profile("asa-local")
+
+        self.assertIn("artifact: " + str(plan_runs / "2026-05-06T01-02-06.000000Z.json"), output)
+        self.assertIn("classification: became_ready", output)
+
+    def test_replay_does_not_mutate_runtime_files(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            profile_root = generated_root / "asa-local"
+            plan_runs = profile_root / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            events_path = profile_root / "events.jsonl"
+            state_path = profile_root / "health-state.json"
+            artifact_path = plan_runs / "2026-05-06T01-02-03Z.json"
+            events_path.write_text('{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T01:02:03Z"}\n', encoding="utf-8")
+            state_path.write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+            artifact_path.write_text(json.dumps(_sample_plan_artifact()) + "\n", encoding="utf-8")
+            before = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+                artifact_path: artifact_path.read_text(encoding="utf-8"),
+            }
+
+            with patch("asa_ops.replay.GENERATED_ROOT", generated_root):
+                replay_profile("asa-local")
+            replay_plan(artifact_path)
+
+            after = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+                artifact_path: artifact_path.read_text(encoding="utf-8"),
+            }
+
+        self.assertEqual(before, after)
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
@@ -1408,3 +1520,47 @@ def _runtime(profile, install_dir=None, steamcmd_path=None):
         install_dir=install_dir if install_dir is not None else profile.runtime.install_dir,
         steamcmd_path=steamcmd_path if steamcmd_path is not None else profile.runtime.steamcmd_path,
     )
+
+
+def _sample_plan_artifact(profile="asa-local"):
+    return {
+        "plan": "plans/asa-smoke.json",
+        "profile": profile,
+        "status": "completed",
+        "started_at": "2026-05-06T01:02:03Z",
+        "completed_at": "2026-05-06T01:02:08Z",
+        "duration_seconds": 5.0,
+        "observed_transitions": [
+            {
+                "timestamp": "2026-05-06T01:02:05Z",
+                "from": "UNKNOWN",
+                "to": "READY",
+                "reason": "ready_log_and_process_running",
+            }
+        ],
+        "runtime_summary": {
+            "started_in": "UNKNOWN",
+            "ended_in": "READY",
+            "transition_count": 1,
+            "became_ready": True,
+            "ended_ready": True,
+            "ended_stopped": False,
+            "ended_not_ready": False,
+        },
+        "failure_summary": {
+            "failed": False,
+            "failed_step": None,
+            "reason": None,
+            "runtime_ended_in": "READY",
+            "became_ready_before_failure": False,
+        },
+        "outcome": {
+            "status": "success",
+            "classification": "became_ready",
+            "explanation": "Plan completed and runtime ended READY",
+        },
+        "steps": [
+            {"name": "doctor", "status": "ok"},
+            {"name": "health", "status": "ok"},
+        ],
+    }

@@ -24,6 +24,8 @@ python -m asa_ops health asa-local
 python -m asa_ops timeline asa-local
 python -m asa_ops stop asa-local
 python -m asa_ops run-plan plans/asa-smoke.json
+python -m asa_ops replay asa-local
+python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 ```
 
 - `install` creates the install directory and runs the configured SteamCMD executable.
@@ -37,6 +39,8 @@ python -m asa_ops run-plan plans/asa-smoke.json
 - `timeline` prints emitted events for the profile.
 - `stop` stops the tracked process.
 - `run-plan` executes an explicit JSON plan step by step.
+- `replay` renders persisted runtime history without executing server actions.
+- `replay-plan` renders one persisted plan artifact without executing server actions.
 
 The default profile lives at `server_profiles/asa-local.yaml`.
 
@@ -86,6 +90,8 @@ This is intentional:
 - `timeline <profile_id>` prints timestamp and event name from `events.jsonl`.
 - `stop <profile_id>` stops the server process recorded in `process.json`.
 - `run-plan <plan_path>` loads a deterministic JSON plan and executes only the explicit steps listed in it.
+- `replay <profile_id>` renders the latest persisted plan artifact for a profile.
+- `replay-plan <artifact_path>` renders one persisted plan artifact.
 
 ## Plan Runner
 
