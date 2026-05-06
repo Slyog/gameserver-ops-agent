@@ -29,6 +29,7 @@ class ServerProfile:
     map: str
     server_name: str
     max_players: int
+    presets: list[str]
     ports: Ports
     passwords: Passwords
     runtime: Runtime
@@ -58,6 +59,7 @@ def load_profile(profile_id: str, profiles_dir: Path = Path("server_profiles")) 
         map=_required_str(data, "map"),
         server_name=_required_str(data, "server_name"),
         max_players=_required_int(data, "max_players"),
+        presets=_optional_str_list(data, "presets"),
         ports=Ports(
             game=_required_int(ports, "game"),
             query=_required_int(ports, "query"),
@@ -85,9 +87,17 @@ def _required_int(data: dict[str, object], key: str) -> int:
     raise ValueError(f"missing required integer: {key}")
 
 
+def _optional_str_list(data: dict[str, object], key: str) -> list[str]:
+    value = data.get(key, [])
+    if isinstance(value, list) and all(isinstance(item, str) and item for item in value):
+        return value
+    raise ValueError(f"missing required string list: {key}")
+
+
 def _read_minimal_yaml(path: Path) -> dict[str, object]:
     root: dict[str, object] = {}
     current_section: dict[str, object] | None = None
+    current_list: list[object] | None = None
 
     for raw_line in path.read_text(encoding="utf-8").splitlines():
         line = raw_line.rstrip()
@@ -95,6 +105,11 @@ def _read_minimal_yaml(path: Path) -> dict[str, object]:
             continue
 
         indent = len(line) - len(line.lstrip(" "))
+        stripped = line.strip()
+        if indent == 2 and stripped.startswith("- ") and current_list is not None:
+            current_list.append(_parse_scalar(stripped[2:].strip()))
+            continue
+
         key, sep, value = line.strip().partition(":")
         if sep != ":":
             raise ValueError(f"invalid profile line: {raw_line}")
@@ -103,10 +118,18 @@ def _read_minimal_yaml(path: Path) -> dict[str, object]:
             if value.strip():
                 root[key] = _parse_scalar(value.strip())
                 current_section = None
+                current_list = None
             else:
-                section: dict[str, object] = {}
-                root[key] = section
-                current_section = section
+                if key == "presets":
+                    section_list: list[object] = []
+                    root[key] = section_list
+                    current_section = None
+                    current_list = section_list
+                else:
+                    section = {}
+                    root[key] = section
+                    current_section = section
+                    current_list = None
         elif indent == 2 and current_section is not None:
             current_section[key] = _parse_scalar(value.strip())
         else:

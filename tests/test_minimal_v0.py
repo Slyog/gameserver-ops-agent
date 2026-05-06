@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 from asa_ops.cli import main
 from asa_ops.profile import Runtime, load_profile
-from asa_ops.server import doctor_profile, events_file_path, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
+from asa_ops.presets import format_game_user_settings, merge_presets
+from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 
 
 class MinimalV0Tests(TestCase):
@@ -21,8 +22,63 @@ class MinimalV0Tests(TestCase):
         self.assertEqual(profile.game, "asa")
         self.assertEqual(profile.map, "TheIsland_WP")
         self.assertEqual(profile.ports.game, 7777)
+        self.assertEqual(profile.presets, ["mid_rate", "high_xp"])
         self.assertEqual(profile.runtime.install_dir, Path("C:/asa-server"))
         self.assertEqual(profile.runtime.steamcmd_path, Path("C:/steamcmd/steamcmd.exe"))
+
+    def test_preset_merge(self):
+        self.assertEqual(
+            merge_presets(["mid_rate"]),
+            {
+                "XPMultiplier": 2,
+                "HarvestAmountMultiplier": 3,
+                "TamingSpeedMultiplier": 5,
+            },
+        )
+
+    def test_preset_override_order(self):
+        self.assertEqual(
+            merge_presets(["mid_rate", "high_xp"]),
+            {
+                "XPMultiplier": 5,
+                "HarvestAmountMultiplier": 3,
+                "TamingSpeedMultiplier": 5,
+            },
+        )
+
+    def test_config_output_is_deterministic(self):
+        values = {
+            "TamingSpeedMultiplier": 5,
+            "XPMultiplier": 5,
+            "HarvestAmountMultiplier": 3,
+        }
+
+        self.assertEqual(
+            format_game_user_settings(values),
+            "XPMultiplier=5\n"
+            "HarvestAmountMultiplier=3\n"
+            "TamingSpeedMultiplier=5\n",
+        )
+
+    def test_generates_game_user_settings_from_profile_presets(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.server.GENERATED_ROOT", generated_root):
+                config_path = generate_config(profile)
+                first = config_path.read_text(encoding="utf-8")
+                generate_config(profile)
+                second = game_user_settings_path(profile, generated_root).read_text(encoding="utf-8")
+
+        self.assertEqual(config_path, generated_root / "asa-local" / "GameUserSettings.ini")
+        self.assertEqual(
+            first,
+            "XPMultiplier=5\n"
+            "HarvestAmountMultiplier=3\n"
+            "TamingSpeedMultiplier=5\n",
+        )
+        self.assertEqual(first, second)
 
     def test_generates_minimal_start_script(self):
         profile = load_profile("asa-local")

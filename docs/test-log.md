@@ -288,6 +288,49 @@ Verdict:
 
 SUCCESS
 
+## Run #10 - Semantic config presets
+
+Goal:
+
+Verify deterministic preset merge and config generation.
+
+Commands:
+
+```powershell
+python -m asa_ops config asa-local
+type .generated\asa-local\GameUserSettings.ini
+python -m unittest
+```
+
+Expected:
+
+`mid_rate` + `high_xp` generates:
+
+```text
+XPMultiplier=5
+HarvestAmountMultiplier=3
+TamingSpeedMultiplier=5
+```
+
+Actual:
+
+```text
+[config] profile=asa-local -> wrote GameUserSettings.ini
+XPMultiplier=5
+HarvestAmountMultiplier=3
+TamingSpeedMultiplier=5
+```
+
+```text
+Ran 33 tests in 0.147s
+
+OK
+```
+
+Verdict:
+
+SUCCESS
+
 ## Run #8 - Event emission
 
 Goal:

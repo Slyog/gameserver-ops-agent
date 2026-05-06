@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .profile import ServerProfile
+from .presets import format_game_user_settings, merge_presets
 
 
 GENERATED_ROOT = Path(".generated")
@@ -92,6 +93,10 @@ def _generated_root(generated_root: Path | None = None) -> Path:
 
 def generated_start_script_path(profile: ServerProfile, generated_root: Path | None = None) -> Path:
     return _generated_root(generated_root) / profile.id / "start.ps1"
+
+
+def game_user_settings_path(profile: ServerProfile, generated_root: Path | None = None) -> Path:
+    return _generated_root(generated_root) / profile.id / "GameUserSettings.ini"
 
 
 def process_file_path(profile: ServerProfile, generated_root: Path | None = None) -> Path:
@@ -191,6 +196,16 @@ def generate_start_script(profile: ServerProfile) -> Path:
         encoding="utf-8",
     )
     return script_path
+
+
+def generate_config(profile: ServerProfile) -> Path:
+    run_dir = GENERATED_ROOT / profile.id
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    config_path = game_user_settings_path(profile)
+    values = merge_presets(profile.presets)
+    config_path.write_text(format_game_user_settings(values), encoding="utf-8")
+    return config_path
 
 
 def start_server(profile: ServerProfile) -> str:

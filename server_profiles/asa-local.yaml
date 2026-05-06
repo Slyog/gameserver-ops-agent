@@ -3,6 +3,9 @@ game: asa
 map: TheIsland_WP
 server_name: My ASA Test Server
 max_players: 10
+presets:
+  - mid_rate
+  - high_xp
 ports:
   game: 7777
   query: 27015
