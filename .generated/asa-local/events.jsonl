@@ -4,3 +4,6 @@
 {"event":"server_started","profile":"asa-local","timestamp":"2026-05-06T09:00:17.743763+00:00"}
 {"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T09:00:17.746460+00:00"}
 {"event":"server_stopped","profile":"asa-local","timestamp":"2026-05-06T09:00:18.089331+00:00"}
+{"event":"server_started","profile":"asa-local","timestamp":"2026-05-06T09:53:20.654139+00:00"}
+{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T09:53:20.656965+00:00"}
+{"event":"server_stopped","profile":"asa-local","timestamp":"2026-05-06T09:53:21.004402+00:00"}

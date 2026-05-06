@@ -86,6 +86,8 @@ This is intentional:
 
 The plan runner is deterministic. It does not parse natural language, call AI, retry failed steps, run steps in parallel, or monitor anything in the background.
 
+It can make fixed adaptive decisions from observed runtime state. Today, `health` is a decision point: `READY` continues the plan, while `STARTING`, `NOT READY`, and `no logs available` fail the plan with `health_not_ready`.
+
 Example plan:
 
 ```json
@@ -103,7 +105,7 @@ python -m asa_ops run-plan plans/asa-smoke.json
 
 This is the future foundation for adaptive execution, but it is not an AI agent yet.
 
-Each plan run writes an append-only JSON result artifact under `.generated/<profile_id>/plan-runs/`. The artifact records the plan path, profile, final status, and per-step status.
+Each plan run writes an append-only JSON result artifact under `.generated/<profile_id>/plan-runs/`. The artifact records the plan path, profile, timing fields, final status, and per-step status.
 
 ## Roadmap (next steps)
 

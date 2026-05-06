@@ -397,6 +397,111 @@ Verdict:
 
 SUCCESS
 
+## Run #13 - Adaptive Decision Points
+
+Goal:
+
+Verify health READY allows plan continuation and result artifact includes timing fields.
+
+Commands:
+
+```powershell
+python -m asa_ops run-plan plans/asa-smoke.json
+python -m unittest
+dir .generated\asa-local\plan-runs
+type .generated\asa-local\plan-runs\2026-05-06T09-53-19.895033Z.json
+```
+
+Actual:
+
+```text
+[plan] loaded plans/asa-smoke.json
+[plan] profile=asa-local
+[step 1/7] doctor
+[doctor] profile=asa-local
+[ok] profile loaded
+[ok] runtime.install_dir configured: C:\asa-server
+[ok] binary found: C:\asa-server\ShooterGame\Binaries\Win64\ArkAscendedServer.exe
+[ok] generated start script exists: .generated\asa-local\start.ps1
+[step 2/7] generate
+[generate] profile=asa-local -> wrote .generated\asa-local\start.ps1
+[step 3/7] config
+[config] profile=asa-local -> wrote GameUserSettings.ini
+[step 4/7] start
+[start] profile=asa-local -> launching process
+Started ASA server process 23416
+[step 5/7] health
+[health] profile=asa-local -> READY
+[step 6/7] timeline
+[timeline] profile=asa-local
+2026-05-06T08:40:59.121818+00:00 server_started
+2026-05-06T08:40:59.124659+00:00 server_ready
+2026-05-06T08:40:59.457378+00:00 server_stopped
+2026-05-06T09:00:17.743763+00:00 server_started
+2026-05-06T09:00:17.746460+00:00 server_ready
+2026-05-06T09:00:18.089331+00:00 server_stopped
+2026-05-06T09:53:20.654139+00:00 server_started
+2026-05-06T09:53:20.656965+00:00 server_ready
+[step 7/7] stop
+[stop] profile=asa-local -> stopped process 23416
+[plan] completed
+```
+
+Tests:
+
+```text
+Ran 44 tests in 0.198s
+
+OK
+```
+
+Result artifact:
+
+```json
+{
+  "plan": "plans/asa-smoke.json",
+  "profile": "asa-local",
+  "status": "completed",
+  "started_at": "2026-05-06T09:53:19.895033Z",
+  "completed_at": "2026-05-06T09:53:21.005026Z",
+  "duration_seconds": 1.11,
+  "steps": [
+    {
+      "name": "doctor",
+      "status": "ok"
+    },
+    {
+      "name": "generate",
+      "status": "ok"
+    },
+    {
+      "name": "config",
+      "status": "ok"
+    },
+    {
+      "name": "start",
+      "status": "ok"
+    },
+    {
+      "name": "health",
+      "status": "ok"
+    },
+    {
+      "name": "timeline",
+      "status": "ok"
+    },
+    {
+      "name": "stop",
+      "status": "ok"
+    }
+  ]
+}
+```
+
+Verdict:
+
+SUCCESS
+
 ## Run #8 - Event emission
 
 Goal:

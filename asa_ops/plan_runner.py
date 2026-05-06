@@ -32,6 +32,7 @@ def run_plan(plan_path: str | Path) -> str:
     plan = _load_plan(Path(plan_path))
     profile = load_profile(plan["profile"])
     steps = plan["steps"]
+    started_at = _now()
 
     lines = [
         f"[plan] loaded {display_path}",
@@ -46,14 +47,20 @@ def run_plan(plan_path: str | Path) -> str:
             output = _execute_step(profile, step)
         except Exception:
             step_results.append({"name": step, "status": "failed"})
-            _write_plan_result(display_path, profile.id, "failed", step_results, failed_step=step)
+            _write_plan_result(display_path, profile.id, "failed", started_at, step_results, failed_step=step)
+            lines.append(f"[plan] failed at step {index}: {step}")
+            raise PlanRunFailed("\n".join(lines))
+        if output:
+            lines.append(output)
+        reason = _failure_reason_for_step(step, output)
+        if reason is not None:
+            step_results.append({"name": step, "status": "failed"})
+            _write_plan_result(display_path, profile.id, "failed", started_at, step_results, failed_step=step, reason=reason)
             lines.append(f"[plan] failed at step {index}: {step}")
             raise PlanRunFailed("\n".join(lines))
         step_results.append({"name": step, "status": "ok"})
-        if output:
-            lines.append(output)
 
-    _write_plan_result(display_path, profile.id, "completed", step_results)
+    _write_plan_result(display_path, profile.id, "completed", started_at, step_results)
     lines.append("[plan] completed")
     return "\n".join(lines)
 
@@ -114,28 +121,58 @@ def _execute_step(profile: ServerProfile, step: str) -> str:
     raise ValueError(f"unknown plan step: {step}")
 
 
+def _failure_reason_for_step(step: str, output: str) -> str | None:
+    if step != "health":
+        return None
+    if output.endswith("-> READY"):
+        return None
+    if output.endswith("-> STARTING"):
+        return "health_not_ready"
+    if output.endswith("-> NOT READY"):
+        return "health_not_ready"
+    if output.endswith("-> no logs available"):
+        return "health_not_ready"
+    return "health_not_ready"
+
+
 def _write_plan_result(
     plan_path: str,
     profile_id: str,
     status: str,
+    started_at: datetime,
     steps: list[dict[str, str]],
     failed_step: str | None = None,
+    reason: str | None = None,
 ) -> Path:
+    completed_at = _now()
     result = {
         "plan": plan_path,
         "profile": profile_id,
         "status": status,
+        "started_at": _format_timestamp(started_at),
+        "completed_at": _format_timestamp(completed_at),
+        "duration_seconds": round((completed_at - started_at).total_seconds(), 3),
     }
     if failed_step is not None:
         result["failed_step"] = failed_step
+    if reason is not None:
+        result["reason"] = reason
     result["steps"] = steps
 
     result_dir = GENERATED_ROOT / profile_id / "plan-runs"
     result_dir.mkdir(parents=True, exist_ok=True)
-    result_path = result_dir / f"{_timestamp_for_filename()}.json"
+    result_path = result_dir / f"{_timestamp_for_filename(started_at)}.json"
     result_path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     return result_path
 
 
-def _timestamp_for_filename() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _format_timestamp(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def _timestamp_for_filename(value: datetime) -> str:
+    return _format_timestamp(value).replace(":", "-")

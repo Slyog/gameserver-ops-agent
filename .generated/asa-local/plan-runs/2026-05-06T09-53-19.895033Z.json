@@ -1,0 +1,38 @@
+{
+  "plan": "plans/asa-smoke.json",
+  "profile": "asa-local",
+  "status": "completed",
+  "started_at": "2026-05-06T09:53:19.895033Z",
+  "completed_at": "2026-05-06T09:53:21.005026Z",
+  "duration_seconds": 1.11,
+  "steps": [
+    {
+      "name": "doctor",
+      "status": "ok"
+    },
+    {
+      "name": "generate",
+      "status": "ok"
+    },
+    {
+      "name": "config",
+      "status": "ok"
+    },
+    {
+      "name": "start",
+      "status": "ok"
+    },
+    {
+      "name": "health",
+      "status": "ok"
+    },
+    {
+      "name": "timeline",
+      "status": "ok"
+    },
+    {
+      "name": "stop",
+      "status": "ok"
+    }
+  ]
+}
