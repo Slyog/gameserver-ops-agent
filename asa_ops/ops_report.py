@@ -10,6 +10,57 @@ from .server import GENERATED_ROOT, _is_process_alive, _read_process_pid, health
 
 
 def ops_report(profile: ServerProfile) -> str:
+    summary = ops_summary(profile)
+    current = _section(summary, "current")
+    watch = _section(summary, "watch")
+    contract = _section(summary, "recovery_contract")
+    recovery = _section(summary, "latest_recovery")
+    history = _section(summary, "recent_history")
+    next_step = _section(summary, "next_step")
+
+    lines = [
+        "OPS REPORT",
+        "----------",
+        f"profile: {profile.id}",
+        "",
+        "CURRENT",
+        "-------",
+        f"current_state: {_value(current, 'current_state')}",
+        f"latest_health: {_value(current, 'latest_health')}",
+        f"process_running: {_value(current, 'process_running')}",
+        "",
+        "WATCH",
+        "-----",
+        f"observed_state: {_value(watch, 'observed_state')}",
+        f"recommendation: {_value(watch, 'recommendation')}",
+        f"reason: {_value(watch, 'reason')}",
+        "",
+        "RECOVERY CONTRACT",
+        "-----------------",
+        f"allowed_action: {_value(contract, 'allowed_action')}",
+        f"eligible: {_value(contract, 'eligible')}",
+        f"verification_required: {_value(contract, 'verification_required')}",
+        "",
+        "LATEST RECOVERY",
+        "---------------",
+        f"verification_result: {_value(recovery, 'verification_result')}",
+        f"success: {_value(recovery, 'success')}",
+        f"health_after: {_value(recovery, 'health_after')}",
+        "",
+        "RECENT HISTORY",
+        "--------------",
+        f"recent_failures: {_value(history, 'recent_failures')}",
+        f"success_rate_last_5: {_value(history, 'success_rate_last_5')}",
+        f"trend_summary: {_value(history, 'trend_summary')}",
+        "",
+        "NEXT STEP",
+        "---------",
+        f"recommended_next_step: {_value(next_step, 'recommended_next_step')}",
+    ]
+    return "\n".join(lines)
+
+
+def ops_summary(profile: ServerProfile) -> dict[str, object]:
     health = _latest_health(profile)
     process_running = _process_running(profile)
     watch = _latest_json(GENERATED_ROOT / profile.id / "watch-observations")
@@ -23,47 +74,37 @@ def ops_report(profile: ServerProfile) -> str:
     success_rate_last_5 = _format_rate(_success_rate(plan_entries[:5]))
     trend_summary = _trend_summary(plan_entries)
     next_step = _recommended_next_step(current_state, watch, latest_contract)
-
-    lines = [
-        "OPS REPORT",
-        "----------",
-        f"profile: {profile.id}",
-        "",
-        "CURRENT",
-        "-------",
-        f"current_state: {current_state}",
-        f"latest_health: {health}",
-        f"process_running: {_bool(process_running)}",
-        "",
-        "WATCH",
-        "-----",
-        f"observed_state: {_value(watch, 'observed_state')}",
-        f"recommendation: {_value(watch, 'recommendation')}",
-        f"reason: {_value(watch, 'reason')}",
-        "",
-        "RECOVERY CONTRACT",
-        "-----------------",
-        f"allowed_action: {_value(latest_contract, 'allowed_action')}",
-        f"eligible: {_value(latest_contract, 'eligible')}",
-        f"verification_required: {_value(latest_contract, 'verification_required')}",
-        "",
-        "LATEST RECOVERY",
-        "---------------",
-        f"verification_result: {_value(recovery, 'verification_result')}",
-        f"success: {_value(recovery, 'success')}",
-        f"health_after: {_value(recovery, 'health_after')}",
-        "",
-        "RECENT HISTORY",
-        "--------------",
-        f"recent_failures: {recent_failures}",
-        f"success_rate_last_5: {success_rate_last_5}",
-        f"trend_summary: {trend_summary}",
-        "",
-        "NEXT STEP",
-        "---------",
-        f"recommended_next_step: {next_step}",
-    ]
-    return "\n".join(lines)
+    return {
+        "profile": profile.id,
+        "current": {
+            "current_state": current_state,
+            "latest_health": health,
+            "process_running": _bool(process_running),
+        },
+        "watch": {
+            "observed_state": _value(watch, "observed_state"),
+            "recommendation": _value(watch, "recommendation"),
+            "reason": _value(watch, "reason"),
+        },
+        "recovery_contract": {
+            "allowed_action": _value(latest_contract, "allowed_action"),
+            "eligible": _value(latest_contract, "eligible"),
+            "verification_required": _value(latest_contract, "verification_required"),
+        },
+        "latest_recovery": {
+            "verification_result": _value(recovery, "verification_result"),
+            "success": _value(recovery, "success"),
+            "health_after": _value(recovery, "health_after"),
+        },
+        "recent_history": {
+            "recent_failures": recent_failures,
+            "success_rate_last_5": success_rate_last_5,
+            "trend_summary": trend_summary,
+        },
+        "next_step": {
+            "recommended_next_step": next_step,
+        },
+    }
 
 
 def _latest_health(profile: ServerProfile) -> str:
@@ -183,6 +224,13 @@ def _recommended_next_step(
     if recommendation == "restart_candidate":
         return "derive_recovery_contract"
     return "observe"
+
+
+def _section(summary: dict[str, object], key: str) -> dict[str, object]:
+    value = summary.get(key)
+    if isinstance(value, dict):
+        return value
+    return {}
 
 
 def _value(data: dict[str, Any], key: str) -> str:

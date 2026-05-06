@@ -13,6 +13,7 @@ from .recovery import recovery_contracts
 from .recovery_audit import recovery_history, replay_recovery
 from .replay import replay_plan, replay_profile
 from .server import doctor_profile, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
+from .snapshot import create_snapshot
 from .stats import runtime_statistics
 from .trends import runtime_trends
 from .watch import watch_once
@@ -49,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     ops_report_parser = subparsers.add_parser("ops-report")
     ops_report_parser.add_argument("profile_id")
+
+    snapshot_parser = subparsers.add_parser("snapshot")
+    snapshot_parser.add_argument("profile_id")
 
     recovery_history_parser = subparsers.add_parser("recovery-history")
     recovery_history_parser.add_argument("profile_id")
@@ -132,6 +136,14 @@ def main(argv: list[str] | None = None) -> int:
         try:
             profile = load_profile(args.profile_id)
             print(ops_report(profile))
+        except ValueError as exc:
+            parser.exit(1, f"{exc}\n")
+        return 0
+
+    if args.command == "snapshot":
+        try:
+            profile = load_profile(args.profile_id)
+            print(create_snapshot(profile))
         except ValueError as exc:
             parser.exit(1, f"{exc}\n")
         return 0

@@ -21,6 +21,7 @@ from asa_ops.recovery import recovery_contracts
 from asa_ops.recovery_audit import recovery_history, replay_recovery
 from asa_ops.replay import replay_plan, replay_profile
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
+from asa_ops.snapshot import create_snapshot
 from asa_ops.stats import runtime_statistics
 from asa_ops.trends import runtime_trends
 from asa_ops.watch import watch_once
@@ -1468,6 +1469,144 @@ class MinimalV0Tests(TestCase):
         self.assertIn("recent_failures: 0", output)
         self.assertIn("trend_summary: insufficient_history", output)
         self.assertIn("recommended_next_step: manual_intervention", output)
+
+    def test_snapshot_creation(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.snapshot.GENERATED_ROOT", generated_root):
+                    with patch("asa_ops.snapshot._now_timestamp", return_value="2026-05-06T01:02:08Z"):
+                        output = create_snapshot(profile)
+
+            snapshot_path = generated_root / "asa-local" / "snapshots" / "2026-05-06T01-02-08Z.json"
+            snapshot_exists = snapshot_path.exists()
+
+        self.assertIn("[snapshot]", output)
+        self.assertIn("snapshot_id=asa-local-2026-05-06T01-02-08Z", output)
+        self.assertIn("current_state=stopped", output)
+        self.assertTrue(snapshot_exists)
+
+    def test_snapshot_index_updates(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.snapshot.GENERATED_ROOT", generated_root):
+                    with patch("asa_ops.snapshot._now_timestamp", return_value="2026-05-06T01:02:08Z"):
+                        create_snapshot(profile)
+
+            index = json.loads((generated_root / "asa-local" / "snapshots" / "index.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(index["profile"], "asa-local")
+        self.assertEqual(index["artifacts"][0]["snapshot_id"], "asa-local-2026-05-06T01-02-08Z")
+        self.assertEqual(index["artifacts"][0]["current_state"], "stopped")
+        self.assertEqual(index["artifacts"][0]["trend_summary"], "failures_increasing")
+        self.assertEqual(index["artifacts"][0]["recommended_next_step"], "supervised_recover_available")
+
+    def test_snapshot_append_only_semantics(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="healthy", recommendation="none", contract_eligible=False)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.snapshot.GENERATED_ROOT", generated_root):
+                    with patch(
+                        "asa_ops.snapshot._now_timestamp",
+                        side_effect=[
+                            "2026-05-06T01:02:08Z",
+                            "2026-05-06T01:02:08Z",
+                            "2026-05-06T01:02:08Z",
+                            "2026-05-06T01:02:08Z",
+                        ],
+                    ):
+                        create_snapshot(profile)
+                        create_snapshot(profile)
+
+            artifacts = sorted(path.name for path in (generated_root / "asa-local" / "snapshots").glob("*.json"))
+
+        self.assertEqual(artifacts, ["2026-05-06T01-02-08Z-1.json", "2026-05-06T01-02-08Z.json", "index.json"])
+
+    def test_snapshot_content_correctness(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+            events_path = generated_root / "asa-local" / "events.jsonl"
+            events_path.write_text(
+                '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:01Z","from":"READY","to":"STOPPED","reason":"ready_log_but_process_missing"}\n',
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.snapshot.GENERATED_ROOT", generated_root):
+                    with patch("asa_ops.snapshot._now_timestamp", return_value="2026-05-06T01:02:08Z"):
+                        create_snapshot(profile)
+
+            snapshot = json.loads((generated_root / "asa-local" / "snapshots" / "2026-05-06T01-02-08Z.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(snapshot["metadata"]["profile"], "asa-local")
+        self.assertEqual(snapshot["current_runtime"]["current_state"], "stopped")
+        self.assertEqual(snapshot["watch"]["recommendation"], "restart_candidate")
+        self.assertEqual(snapshot["recovery_contract"]["allowed_action"], "restart_once")
+        self.assertEqual(snapshot["latest_recovery"]["verification_result"], "recovery_succeeded")
+        self.assertEqual(snapshot["recent_history"]["recent_failures"], 1)
+        self.assertEqual(snapshot["transitions"]["recent_transition_count"], 1)
+        self.assertEqual(snapshot["transitions"]["latest_transition"]["to"], "STOPPED")
+        self.assertEqual(snapshot["next_step"]["recommended_next_step"], "supervised_recover_available")
+
+    def test_snapshot_fallback_handling(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.snapshot.GENERATED_ROOT", generated_root):
+                    with patch("asa_ops.snapshot._now_timestamp", return_value="2026-05-06T01:02:08Z"):
+                        output = create_snapshot(profile)
+
+            snapshot = json.loads((generated_root / "asa-local" / "snapshots" / "2026-05-06T01-02-08Z.json").read_text(encoding="utf-8"))
+
+        self.assertIn("current_state=unknown", output)
+        self.assertEqual(snapshot["current_runtime"]["latest_health"], "UNKNOWN")
+        self.assertEqual(snapshot["watch"]["observed_state"], "UNKNOWN")
+        self.assertEqual(snapshot["transitions"]["latest_transition"], "UNKNOWN")
+        self.assertEqual(snapshot["next_step"]["recommended_next_step"], "manual_intervention")
+
+    def test_snapshot_read_only_guarantee(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+            files = [path for path in generated_root.rglob("*") if path.is_file()]
+            before = {path: path.read_text(encoding="utf-8") for path in files}
+            stdout = StringIO()
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.snapshot.GENERATED_ROOT", generated_root):
+                    with patch("asa_ops.snapshot._now_timestamp", return_value="2026-05-06T01:02:08Z"):
+                        with redirect_stdout(stdout):
+                            exit_code = main(["snapshot", "asa-local"])
+
+            after = {path: path.read_text(encoding="utf-8") for path in files}
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("[snapshot]", stdout.getvalue())
+        self.assertEqual(before, after)
+
+    def test_snapshot_deterministic_next_step_inclusion(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="healthy", recommendation="none", contract_eligible=False)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.snapshot.GENERATED_ROOT", generated_root):
+                    with patch("asa_ops.snapshot._now_timestamp", return_value="2026-05-06T01:02:08Z"):
+                        create_snapshot(profile)
+
+            snapshot = json.loads((generated_root / "asa-local" / "snapshots" / "2026-05-06T01-02-08Z.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(snapshot["next_step"]["recommended_next_step"], "none")
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
