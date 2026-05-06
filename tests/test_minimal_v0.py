@@ -19,6 +19,7 @@ from asa_ops.replay import replay_plan, replay_profile
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 from asa_ops.stats import runtime_statistics
 from asa_ops.trends import runtime_trends
+from asa_ops.watch import watch_once
 
 
 class MinimalV0Tests(TestCase):
@@ -739,6 +740,158 @@ class MinimalV0Tests(TestCase):
         self.assertEqual(exit_code, 0)
         self.assertIn("RUNTIME TRENDS", stdout.getvalue())
         self.assertEqual(before, after)
+
+    def test_watch_once_healthy_derivation(self):
+        with TemporaryDirectory() as temp_dir:
+            profile = _profile_with_log(temp_dir, _ready_log_text())
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.watch.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.watch._tracked_process_running", return_value=True):
+                    with patch("asa_ops.watch._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        output = watch_once(profile)
+
+        self.assertEqual(
+            output,
+            "[watch]\n"
+            "profile=asa-local\n"
+            "observed_state=healthy\n"
+            "recommendation=none\n"
+            "reason=runtime currently READY and process active",
+        )
+
+    def test_watch_once_stopped_derivation(self):
+        with TemporaryDirectory() as temp_dir:
+            profile = _profile_with_log(temp_dir, _ready_log_text())
+            generated_root = Path(temp_dir) / "generated"
+            profile_root = generated_root / "asa-local"
+            profile_root.mkdir(parents=True)
+            (profile_root / "health-state.json").write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+            (profile_root / "events.jsonl").write_text(
+                '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:03Z","from":"READY","to":"STOPPED","reason":"ready_log_but_process_missing"}\n',
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.watch.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.watch._tracked_process_running", return_value=False):
+                    with patch("asa_ops.watch._now_timestamp", return_value="2026-05-06T01:02:04Z"):
+                        output = watch_once(profile)
+
+        self.assertIn("observed_state=stopped", output)
+        self.assertIn("recommendation=restart_candidate", output)
+        self.assertIn("reason=process stopped after previously READY runtime", output)
+
+    def test_watch_once_unstable_derivation(self):
+        with TemporaryDirectory() as temp_dir:
+            profile = _profile_with_log(temp_dir, "booting\n")
+            generated_root = Path(temp_dir) / "generated"
+            profile_root = generated_root / "asa-local"
+            profile_root.mkdir(parents=True)
+            (profile_root / "events.jsonl").write_text(
+                "\n".join(
+                    [
+                        '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:01Z","from":"UNKNOWN","to":"READY","reason":"ready_log_and_process_running"}',
+                        '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:02Z","from":"READY","to":"STOPPED","reason":"ready_log_but_process_missing"}',
+                        '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:03Z","from":"STOPPED","to":"READY","reason":"ready_log_and_process_running"}',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.watch.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.watch._tracked_process_running", return_value=False):
+                    with patch("asa_ops.watch._now_timestamp", return_value="2026-05-06T01:02:04Z"):
+                        output = watch_once(profile)
+
+        self.assertIn("observed_state=unstable", output)
+        self.assertIn("recommendation=investigate_runtime", output)
+
+    def test_watch_once_unknown_derivation(self):
+        with TemporaryDirectory() as temp_dir:
+            profile = _profile_with_log(temp_dir, None)
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.watch.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.watch._tracked_process_running", return_value=False):
+                    with patch("asa_ops.watch._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        output = watch_once(profile)
+
+        self.assertIn("observed_state=unknown", output)
+        self.assertIn("recommendation=observe", output)
+        self.assertIn("reason=no process tracked and logs are missing", output)
+
+    def test_watch_once_persists_observation_artifact(self):
+        with TemporaryDirectory() as temp_dir:
+            profile = _profile_with_log(temp_dir, _ready_log_text())
+            generated_root = Path(temp_dir) / "generated"
+            _write_watch_history(generated_root)
+
+            with patch("asa_ops.watch.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.watch._tracked_process_running", return_value=True):
+                    with patch("asa_ops.watch._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        watch_once(profile)
+
+            artifact_path = generated_root / "asa-local" / "watch-observations" / "2026-05-06T01-02-03Z.json"
+            artifact = json.loads(artifact_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(artifact["profile"], "asa-local")
+        self.assertEqual(artifact["observed_state"], "healthy")
+        self.assertEqual(artifact["recommendation"], "none")
+        self.assertEqual(artifact["process_running"], True)
+        self.assertEqual(artifact["current_health"], "READY")
+        self.assertEqual(artifact["recent_transition_count"], 1)
+        self.assertEqual(artifact["recent_classifications"], ["became_ready", "health_check_failed"])
+        self.assertEqual(artifact["recent_failures"], 1)
+
+    def test_watch_once_does_not_mutate_runtime_state_files(self):
+        with TemporaryDirectory() as temp_dir:
+            profile = _profile_with_log(temp_dir, _ready_log_text())
+            generated_root = Path(temp_dir) / "generated"
+            _write_watch_history(generated_root)
+            profile_root = generated_root / "asa-local"
+            state_path = profile_root / "health-state.json"
+            events_path = profile_root / "events.jsonl"
+            index_path = profile_root / "plan-runs" / "index.json"
+            state_path.write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+            before = {
+                state_path: state_path.read_text(encoding="utf-8"),
+                events_path: events_path.read_text(encoding="utf-8"),
+                index_path: index_path.read_text(encoding="utf-8"),
+            }
+            stdout = StringIO()
+
+            with patch("asa_ops.watch.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.watch._tracked_process_running", return_value=True):
+                    with patch("asa_ops.watch._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        with redirect_stdout(stdout):
+                            exit_code = main(["watch-once", "asa-local"])
+
+            after = {
+                state_path: state_path.read_text(encoding="utf-8"),
+                events_path: events_path.read_text(encoding="utf-8"),
+                index_path: index_path.read_text(encoding="utf-8"),
+            }
+            artifact_path = profile_root / "watch-observations" / "2026-05-06T01-02-03Z.json"
+            artifact_exists = artifact_path.exists()
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("[watch]", stdout.getvalue())
+        self.assertEqual(before, after)
+        self.assertTrue(artifact_exists)
+
+    def test_watch_once_recommendation_semantics(self):
+        with TemporaryDirectory() as temp_dir:
+            profile = _profile_with_log(temp_dir, "BattlEye successfully started.\n")
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.watch.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.watch._tracked_process_running", return_value=True):
+                    with patch("asa_ops.watch._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                        output = watch_once(profile)
+
+        self.assertIn("observed_state=starting", output)
+        self.assertIn("recommendation=observe", output)
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
@@ -2268,3 +2421,47 @@ def _write_trends_entries(temp_dir, entries):
         encoding="utf-8",
     )
     return generated_root
+
+
+def _profile_with_log(temp_dir, log_text):
+    profile = load_profile("asa-local")
+    install_dir = Path(temp_dir) / "asa"
+    log_dir = install_dir / "ShooterGame" / "Saved" / "Logs"
+    if log_text is not None:
+        log_dir.mkdir(parents=True)
+        (log_dir / "ShooterGame.log").write_text(log_text, encoding="utf-8")
+    return replace(profile, runtime=_runtime(profile, install_dir=install_dir))
+
+
+def _ready_log_text():
+    return "\n".join(
+        [
+            "BattlEye successfully started.",
+            'Server: "My ASA Test Server" has successfully started!',
+            "Steam Subsystem initialized: Success",
+        ]
+    )
+
+
+def _write_watch_history(generated_root):
+    profile_root = generated_root / "asa-local"
+    plan_runs = profile_root / "plan-runs"
+    plan_runs.mkdir(parents=True)
+    (profile_root / "events.jsonl").write_text(
+        '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:01Z","from":"UNKNOWN","to":"READY","reason":"ready_log_and_process_running"}\n',
+        encoding="utf-8",
+    )
+    (plan_runs / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:02:02Z",
+                "artifacts": [
+                    _trend_index_entry("run-2.json", "success", "became_ready", "READY"),
+                    _trend_index_entry("run-1.json", "failed", "health_check_failed", "NOT_READY"),
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
