@@ -1,0 +1,4 @@
+{
+  "profile": "asa-local",
+  "steps": ["doctor", "generate", "config", "start", "health", "timeline", "stop"]
+}

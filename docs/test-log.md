@@ -331,6 +331,72 @@ Verdict:
 
 SUCCESS
 
+## Run #11 - Plan Runner
+
+Goal:
+
+Execute deterministic ASA smoke plan:
+
+doctor -> generate -> config -> start -> health -> timeline -> stop
+
+Expected:
+
+- plan loads
+- steps execute in order
+- health reaches READY
+- timeline shows server_started, server_ready, server_stopped
+- plan completes
+
+Actual:
+
+```text
+[plan] loaded plans/asa-smoke.json
+[plan] profile=asa-local
+[step 1/7] doctor
+[doctor] profile=asa-local
+[ok] profile loaded
+[ok] runtime.install_dir configured: C:\asa-server
+[ok] binary found: C:\asa-server\ShooterGame\Binaries\Win64\ArkAscendedServer.exe
+[ok] generated start script exists: .generated\asa-local\start.ps1
+[step 2/7] generate
+[generate] profile=asa-local -> wrote .generated\asa-local\start.ps1
+[step 3/7] config
+[config] profile=asa-local -> wrote GameUserSettings.ini
+[step 4/7] start
+[start] profile=asa-local -> launching process
+Started ASA server process 15536
+[step 5/7] health
+[health] profile=asa-local -> READY
+[step 6/7] timeline
+[timeline] profile=asa-local
+2026-05-06T08:40:59.121818+00:00 server_started
+2026-05-06T08:40:59.124659+00:00 server_ready
+[step 7/7] stop
+[stop] profile=asa-local -> stopped process 15536
+[plan] completed
+```
+
+Post-run timeline:
+
+```text
+[timeline] profile=asa-local
+2026-05-06T08:40:59.121818+00:00 server_started
+2026-05-06T08:40:59.124659+00:00 server_ready
+2026-05-06T08:40:59.457378+00:00 server_stopped
+```
+
+Tests:
+
+```text
+Ran 38 tests in 0.152s
+
+OK
+```
+
+Verdict:
+
+SUCCESS
+
 ## Run #8 - Event emission
 
 Goal:

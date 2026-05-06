@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from .plan_runner import PlanRunFailed, run_plan
 from .profile import load_profile
 from .server import doctor_profile, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 
@@ -15,12 +16,24 @@ def build_parser() -> argparse.ArgumentParser:
         command_parser = subparsers.add_parser(command)
         command_parser.add_argument("profile_id")
 
+    run_plan_parser = subparsers.add_parser("run-plan")
+    run_plan_parser.add_argument("plan_path")
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "run-plan":
+        try:
+            print(run_plan(args.plan_path))
+        except PlanRunFailed as exc:
+            parser.exit(1, f"{exc.output}\n")
+        except ValueError as exc:
+            parser.exit(1, f"{exc}\n")
+        return 0
 
     if args.command == "doctor":
         profile_path = Path("server_profiles") / f"{args.profile_id}.yaml"

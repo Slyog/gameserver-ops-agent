@@ -9,6 +9,7 @@ from contextlib import redirect_stderr
 from types import SimpleNamespace
 
 from asa_ops.cli import main
+from asa_ops.plan_runner import PlanRunFailed, run_plan
 from asa_ops.profile import Runtime, load_profile
 from asa_ops.presets import format_game_user_settings, merge_presets
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
@@ -79,6 +80,105 @@ class MinimalV0Tests(TestCase):
             "TamingSpeedMultiplier=5\n",
         )
         self.assertEqual(first, second)
+
+    def test_run_plan_rejects_invalid_plan_file(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "missing.json"
+
+            with self.assertRaisesRegex(ValueError, "plan file not found"):
+                run_plan(plan_path)
+
+    def test_run_plan_rejects_missing_profile(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            plan_path.write_text(
+                json.dumps({"profile": "missing-profile", "steps": ["doctor"]}),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "profile not found"):
+                run_plan(plan_path)
+
+    def test_run_plan_rejects_unknown_step(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "unknown"]}),
+                encoding="utf-8",
+            )
+
+            with self.assertRaisesRegex(ValueError, "unknown plan step: unknown"):
+                run_plan(plan_path)
+
+    def test_run_plan_executes_steps_in_order(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "generate", "config", "stop"]}),
+                encoding="utf-8",
+            )
+            calls = []
+
+            def doctor(profile):
+                calls.append("doctor")
+                return "doctor output"
+
+            def generate(profile):
+                calls.append("generate")
+                return Path("generated-start.ps1")
+
+            def config(profile):
+                calls.append("config")
+                return Path("GameUserSettings.ini")
+
+            def stop(profile):
+                calls.append("stop")
+                return "stop output"
+
+            with patch("asa_ops.plan_runner.doctor_profile", side_effect=doctor):
+                with patch("asa_ops.plan_runner.generate_start_script", side_effect=generate):
+                    with patch("asa_ops.plan_runner.generate_config", side_effect=config):
+                        with patch("asa_ops.plan_runner.stop_server", side_effect=stop):
+                            output = run_plan(str(plan_path))
+
+        self.assertEqual(calls, ["doctor", "generate", "config", "stop"])
+        self.assertIn(f"[plan] loaded {plan_path}", output)
+        self.assertIn("[step 1/4] doctor", output)
+        self.assertIn("[step 4/4] stop", output)
+        self.assertTrue(output.endswith("[plan] completed"))
+
+    def test_run_plan_failure_stops_remaining_steps(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "start", "stop"]}),
+                encoding="utf-8",
+            )
+            calls = []
+
+            def doctor(profile):
+                calls.append("doctor")
+                return "doctor output"
+
+            def start(profile):
+                calls.append("start")
+                raise RuntimeError("start failed")
+
+            def stop(profile):
+                calls.append("stop")
+                return "stop output"
+
+            with patch("asa_ops.plan_runner.doctor_profile", side_effect=doctor):
+                with patch("asa_ops.plan_runner.start_server", side_effect=start):
+                    with patch("asa_ops.plan_runner.stop_server", side_effect=stop):
+                        with self.assertRaises(PlanRunFailed) as error:
+                            run_plan(str(plan_path))
+
+        self.assertEqual(calls, ["doctor", "start"])
+        output = error.exception.output
+        self.assertIn("[plan] failed at step 2: start", output)
+        self.assertNotIn("[step 3/3] stop", output)
+        self.assertNotIn("[plan] completed", output)
 
     def test_generates_minimal_start_script(self):
         profile = load_profile("asa-local")

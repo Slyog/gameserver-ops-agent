@@ -10,29 +10,33 @@ install → start → validate → control → observe → interpret → persist
 
 It currently supports ARK: Survival Ascended (ASA) on Windows as the first real-world target.
 
-## Current Capabilities (v3)
+## Current Capabilities (v6)
 
 ```powershell
 python -m asa_ops install asa-local
 python -m asa_ops doctor asa-local
 python -m asa_ops generate asa-local
+python -m asa_ops config asa-local
 python -m asa_ops start asa-local
 python -m asa_ops status asa-local
 python -m asa_ops logs asa-local
 python -m asa_ops health asa-local
 python -m asa_ops timeline asa-local
 python -m asa_ops stop asa-local
+python -m asa_ops run-plan plans/asa-smoke.json
 ```
 
 - `install` creates the install directory and runs the configured SteamCMD executable.
 - `doctor` validates the local ASA install path and expected binary.
 - `generate` writes a deterministic PowerShell start script.
+- `config` writes deterministic ASA config values from explicit presets.
 - `start` launches ASA and records a PID.
 - `status` checks whether the tracked process is alive.
 - `logs` reads the expected ASA log file.
 - `health` reads ASA startup log signals and reports READY / STARTING / NOT READY.
 - `timeline` prints emitted events for the profile.
 - `stop` stops the tracked process.
+- `run-plan` executes an explicit JSON plan step by step.
 
 The default profile lives at `server_profiles/asa-local.yaml`.
 
@@ -69,12 +73,35 @@ This is intentional:
 - `install <profile_id>` creates the install directory and downloads or updates ASA server files through the configured SteamCMD executable.
 - `doctor <profile_id>` checks the profile, configured install path, expected ASA binary, and generated start script.
 - `generate <profile_id>` creates a minimal PowerShell start script.
+- `config <profile_id>` writes `.generated\<profile_id>\GameUserSettings.ini` from explicit profile presets.
 - `start <profile_id>` generates the script if needed and starts the server.
 - `status <profile_id>` checks whether the tracked server process is still running.
 - `logs <profile_id>` prints the last 80 lines from `ShooterGame\Saved\Logs\ShooterGame.log`.
 - `health <profile_id>` checks fixed ASA log startup signals and reports readiness.
 - `timeline <profile_id>` prints timestamp and event name from `events.jsonl`.
 - `stop <profile_id>` stops the server process recorded in `process.json`.
+- `run-plan <plan_path>` loads a deterministic JSON plan and executes only the explicit steps listed in it.
+
+## Plan Runner
+
+The plan runner is deterministic. It does not parse natural language, call AI, retry failed steps, run steps in parallel, or monitor anything in the background.
+
+Example plan:
+
+```json
+{
+  "profile": "asa-local",
+  "steps": ["doctor", "generate", "config", "start", "health", "timeline", "stop"]
+}
+```
+
+Run it with:
+
+```powershell
+python -m asa_ops run-plan plans/asa-smoke.json
+```
+
+This is the future foundation for adaptive execution, but it is not an AI agent yet.
 
 ## Roadmap (next steps)
 
