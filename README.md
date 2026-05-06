@@ -31,6 +31,8 @@ python -m asa_ops trends asa-local
 python -m asa_ops watch-once asa-local
 python -m asa_ops recovery-contracts asa-local
 python -m asa_ops recover asa-local
+python -m asa_ops recovery-history asa-local
+python -m asa_ops replay-recovery .generated/asa-local/recoveries/<artifact>.json
 python -m asa_ops replay asa-local
 python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 ```
@@ -53,6 +55,8 @@ python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 - `watch-once` observes current runtime truth once and writes a deterministic recommendation artifact without executing recovery.
 - `recovery-contracts` derives declarative recovery contracts without executing recovery.
 - `recover` executes at most one supervised `restart_once` action from the latest eligible recovery contract, then verifies and persists the outcome.
+- `recovery-history` lists and filters persisted recovery execution artifacts.
+- `replay-recovery` reconstructs one persisted recovery execution without executing recovery.
 - `replay` renders persisted runtime history without executing server actions.
 - `replay-plan` renders one persisted plan artifact without executing server actions.
 
@@ -111,6 +115,8 @@ This is intentional:
 - `watch-once <profile_id>` performs one deterministic observation pass over current runtime truth plus persisted history and writes `.generated\<profile_id>\watch-observations\<timestamp>.json`.
 - `recovery-contracts <profile_id>` maps current observation semantics to explicit allowed recovery actions and verification requirements under `.generated\<profile_id>\recovery-contracts\`.
 - `recover <profile_id>` loads the latest recovery contract and, only when eligible with `allowed_action=restart_once`, performs one supervised restart action, verifies runtime truth, appends recovery events, and writes `.generated\<profile_id>\recoveries\<timestamp>.json`.
+- `recovery-history <profile_id>` lists persisted recovery outcomes with optional `--success`, `--verification`, and `--limit` filters.
+- `replay-recovery <artifact_path>` replays persisted recovery outcome, contract, and recovery events without touching runtime state.
 - `replay <profile_id>` renders the latest persisted plan artifact for a profile.
 - `replay-plan <artifact_path>` renders one persisted plan artifact.
 

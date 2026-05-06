@@ -9,6 +9,7 @@ from .profile import load_profile
 from .query_runs import query_runs
 from .recover import recover
 from .recovery import recovery_contracts
+from .recovery_audit import recovery_history, replay_recovery
 from .replay import replay_plan, replay_profile
 from .server import doctor_profile, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 from .stats import runtime_statistics
@@ -44,6 +45,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     recover_parser = subparsers.add_parser("recover")
     recover_parser.add_argument("profile_id")
+
+    recovery_history_parser = subparsers.add_parser("recovery-history")
+    recovery_history_parser.add_argument("profile_id")
+    recovery_history_parser.add_argument("--success", choices=["true", "false"])
+    recovery_history_parser.add_argument("--verification")
+    recovery_history_parser.add_argument("--limit", type=int)
+
+    replay_recovery_parser = subparsers.add_parser("replay-recovery")
+    replay_recovery_parser.add_argument("recovery_artifact")
 
     replay_plan_parser = subparsers.add_parser("replay-plan")
     replay_plan_parser.add_argument("artifact_path")
@@ -112,6 +122,26 @@ def main(argv: list[str] | None = None) -> int:
             print(recover(profile))
         except ValueError as exc:
             parser.exit(1, f"{exc}\n")
+        return 0
+
+    if args.command == "recovery-history":
+        success_filter = None
+        if args.success == "true":
+            success_filter = True
+        elif args.success == "false":
+            success_filter = False
+        print(
+            recovery_history(
+                args.profile_id,
+                success=success_filter,
+                verification_result=args.verification,
+                limit=args.limit,
+            )
+        )
+        return 0
+
+    if args.command == "replay-recovery":
+        print(replay_recovery(args.recovery_artifact))
         return 0
 
     if args.command == "rebuild-index":

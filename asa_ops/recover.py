@@ -207,7 +207,44 @@ def _write_recovery(profile: ServerProfile, result: dict[str, object]) -> Path:
         path = recoveries_dir / f"{stem}-{suffix}.json"
         suffix += 1
     path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    _write_recovery_index(profile)
     return path
+
+
+def _write_recovery_index(profile: ServerProfile) -> Path:
+    recoveries_dir = GENERATED_ROOT / profile.id / "recoveries"
+    recoveries_dir.mkdir(parents=True, exist_ok=True)
+    artifacts = []
+    for path in _recovery_artifact_paths(recoveries_dir):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        artifacts.append(_index_entry(path.name, data))
+    index = {
+        "profile": profile.id,
+        "generated_at": _now_timestamp(),
+        "artifacts": artifacts,
+    }
+    index_path = recoveries_dir / "index.json"
+    index_path.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    return index_path
+
+
+def _recovery_artifact_paths(recoveries_dir: Path) -> list[Path]:
+    paths = [path for path in recoveries_dir.glob("*.json") if path.name != "index.json"]
+    return sorted(paths, key=lambda path: path.name, reverse=True)
+
+
+def _index_entry(artifact: str, data: dict[str, object]) -> dict[str, object]:
+    return {
+        "artifact": artifact,
+        "timestamp": data.get("timestamp"),
+        "executed_action": data.get("executed_action"),
+        "verification_result": data.get("verification_result"),
+        "success": data.get("success"),
+        "contract_id": data.get("contract_id"),
+        "reason": data.get("reason"),
+        "health_after": data.get("health_after"),
+        "recovery_id": data.get("recovery_id"),
+    }
 
 
 def _append_recovery_event(profile: ServerProfile, event_name: str, result: dict[str, object]) -> None:

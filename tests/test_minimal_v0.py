@@ -17,6 +17,7 @@ from asa_ops.presets import format_game_user_settings, merge_presets
 from asa_ops.query_runs import query_runs
 from asa_ops.recover import recover
 from asa_ops.recovery import recovery_contracts
+from asa_ops.recovery_audit import recovery_history, replay_recovery
 from asa_ops.replay import replay_plan, replay_profile
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 from asa_ops.stats import runtime_statistics
@@ -1193,6 +1194,163 @@ class MinimalV0Tests(TestCase):
         self.assertIn("reason=restart_once action failed before READY verification", output)
         stop.assert_called_once_with(profile)
         start.assert_called_once_with(profile)
+
+    def test_recover_writes_recovery_index(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            _write_recovery_contract(generated_root, eligible=False, allowed_action="restart_once")
+
+            with patch("asa_ops.recover.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.recover._now_timestamp", return_value="2026-05-06T01:02:03Z"):
+                    recover(profile)
+
+            index = json.loads((generated_root / "asa-local" / "recoveries" / "index.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(index["profile"], "asa-local")
+        self.assertEqual(index["artifacts"][0]["artifact"], "2026-05-06T01-02-03Z.json")
+        self.assertEqual(index["artifacts"][0]["verification_result"], "recovery_not_allowed")
+
+    def test_recovery_history_listing(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_recovery_audit_history(temp_dir)
+
+            with patch("asa_ops.recovery_audit.GENERATED_ROOT", generated_root):
+                output = recovery_history("asa-local")
+
+        self.assertEqual(
+            output,
+            "\n".join(
+                [
+                    "[recovery-history]",
+                    "2026-05-06T01:02:04Z",
+                    "action=restart_once",
+                    "verification=recovery_failed",
+                    "success=False",
+                    "contract_id=contract-2",
+                    "health_after=NOT_READY",
+                    "reason=runtime failed READY verification",
+                    "2026-05-06T01:02:03Z",
+                    "action=restart_once",
+                    "verification=recovery_succeeded",
+                    "success=True",
+                    "contract_id=contract-1",
+                    "health_after=READY",
+                    "reason=runtime returned to READY state",
+                ]
+            ),
+        )
+
+    def test_recovery_history_success_filtering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_recovery_audit_history(temp_dir)
+
+            with patch("asa_ops.recovery_audit.GENERATED_ROOT", generated_root):
+                output = recovery_history("asa-local", success=True)
+
+        self.assertIn("verification=recovery_succeeded", output)
+        self.assertNotIn("verification=recovery_failed", output)
+
+    def test_recovery_history_limit_filtering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_recovery_audit_history(temp_dir)
+
+            with patch("asa_ops.recovery_audit.GENERATED_ROOT", generated_root):
+                output = recovery_history("asa-local", limit=1)
+
+        self.assertIn("2026-05-06T01:02:04Z", output)
+        self.assertNotIn("2026-05-06T01:02:03Z", output)
+
+    def test_replay_recovery_reconstruction(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_recovery_audit_history(temp_dir)
+            artifact_path = generated_root / "asa-local" / "recoveries" / "2026-05-06T01-02-03Z.json"
+
+            with patch("asa_ops.recovery_audit.GENERATED_ROOT", generated_root):
+                output = replay_recovery(artifact_path)
+
+        self.assertEqual(
+            output,
+            "\n".join(
+                [
+                    "[replay-recovery]",
+                    "recovery_id=asa-local-2026-05-06T01-02-03Z",
+                    "contract_id=contract-1",
+                    "action=restart_once",
+                    "",
+                    "contract:",
+                    "allowed_action=restart_once",
+                    "eligible=True",
+                    "verification_required=health_ready",
+                    "",
+                    "events:",
+                    "- recovery_started",
+                    "- recovery_verified",
+                    "",
+                    "verification_result=recovery_succeeded",
+                    "health_after=READY",
+                    "process_running_after=True",
+                    "success=True",
+                    "reason=runtime returned to READY state",
+                ]
+            ),
+        )
+
+    def test_replay_recovery_read_only_guarantee(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_recovery_audit_history(temp_dir)
+            artifact_path = generated_root / "asa-local" / "recoveries" / "2026-05-06T01-02-03Z.json"
+            files = [
+                generated_root / "asa-local" / "events.jsonl",
+                generated_root / "asa-local" / "recoveries" / "2026-05-06T01-02-03Z.json",
+                generated_root / "asa-local" / "recoveries" / "index.json",
+                generated_root / "asa-local" / "recovery-contracts" / "2026-05-06T01-02-02Z.json",
+            ]
+            before = {path: path.read_text(encoding="utf-8") for path in files}
+
+            with patch("asa_ops.recovery_audit.GENERATED_ROOT", generated_root):
+                replay_recovery(artifact_path)
+
+            after = {path: path.read_text(encoding="utf-8") for path in files}
+
+        self.assertEqual(before, after)
+
+    def test_recovery_history_fallback_without_index(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_recovery_audit_history(temp_dir)
+            (generated_root / "asa-local" / "recoveries" / "index.json").unlink()
+
+            with patch("asa_ops.recovery_audit.GENERATED_ROOT", generated_root):
+                output = recovery_history("asa-local")
+
+        self.assertIn("verification=recovery_failed", output)
+        self.assertIn("verification=recovery_succeeded", output)
+        self.assertFalse((generated_root / "asa-local" / "recoveries" / "index.json").exists())
+
+    def test_recovery_audit_append_only_semantics(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            _write_recovery_contract(generated_root, eligible=False, allowed_action="restart_once")
+
+            with patch("asa_ops.recover.GENERATED_ROOT", generated_root):
+                with patch(
+                    "asa_ops.recover._now_timestamp",
+                    side_effect=[
+                        "2026-05-06T01:02:03Z",
+                        "2026-05-06T01:02:03Z",
+                        "2026-05-06T01:02:03Z",
+                        "2026-05-06T01:02:04Z",
+                        "2026-05-06T01:02:04Z",
+                        "2026-05-06T01:02:04Z",
+                    ],
+                ):
+                    recover(profile)
+                    recover(profile)
+
+            artifacts = sorted(path.name for path in (generated_root / "asa-local" / "recoveries").glob("*.json"))
+
+        self.assertEqual(artifacts, ["2026-05-06T01-02-03Z.json", "2026-05-06T01-02-04Z.json", "index.json"])
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
@@ -2810,3 +2968,104 @@ def _write_recovery_contract(generated_root, eligible, allowed_action, contract_
         encoding="utf-8",
     )
     return path
+
+
+def _write_recovery_audit_history(temp_dir):
+    generated_root = Path(temp_dir) / "generated"
+    profile_root = generated_root / "asa-local"
+    recoveries = profile_root / "recoveries"
+    contracts = profile_root / "recovery-contracts"
+    recoveries.mkdir(parents=True)
+    contracts.mkdir(parents=True)
+    first = _recovery_result(
+        "asa-local-2026-05-06T01-02-03Z",
+        "2026-05-06T01:02:03Z",
+        "contract-1",
+        "recovery_succeeded",
+        "READY",
+        True,
+        "runtime returned to READY state",
+    )
+    second = _recovery_result(
+        "asa-local-2026-05-06T01-02-04Z",
+        "2026-05-06T01:02:04Z",
+        "contract-2",
+        "recovery_failed",
+        "NOT_READY",
+        False,
+        "runtime failed READY verification",
+    )
+    (recoveries / "2026-05-06T01-02-03Z.json").write_text(json.dumps(first, indent=2) + "\n", encoding="utf-8")
+    (recoveries / "2026-05-06T01-02-04Z.json").write_text(json.dumps(second, indent=2) + "\n", encoding="utf-8")
+    (recoveries / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:02:05Z",
+                "artifacts": [
+                    _recovery_index_entry("2026-05-06T01-02-04Z.json", second),
+                    _recovery_index_entry("2026-05-06T01-02-03Z.json", first),
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (contracts / "2026-05-06T01-02-02Z.json").write_text(
+        json.dumps(
+            {
+                "contract_id": "contract-1",
+                "source_watch_observation": None,
+                "derived_at": "2026-05-06T01:02:02Z",
+                "contract": {
+                    "allowed_action": "restart_once",
+                    "eligible": True,
+                    "verification_required": "health_ready",
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (profile_root / "events.jsonl").write_text(
+        "\n".join(
+            [
+                '{"event":"recovery_started","profile":"asa-local","timestamp":"2026-05-06T01:02:03Z","recovery_id":"asa-local-2026-05-06T01-02-03Z","contract_id":"contract-1","verification_result":"recovery_started"}',
+                '{"event":"recovery_verified","profile":"asa-local","timestamp":"2026-05-06T01:02:04Z","recovery_id":"asa-local-2026-05-06T01-02-03Z","contract_id":"contract-1","verification_result":"recovery_succeeded"}',
+                '{"event":"recovery_failed","profile":"asa-local","timestamp":"2026-05-06T01:02:05Z","recovery_id":"asa-local-2026-05-06T01-02-04Z","contract_id":"contract-2","verification_result":"recovery_failed"}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return generated_root
+
+
+def _recovery_result(recovery_id, timestamp, contract_id, verification_result, health_after, success, reason):
+    return {
+        "recovery_id": recovery_id,
+        "timestamp": timestamp,
+        "contract_id": contract_id,
+        "executed_action": "restart_once",
+        "verification_result": verification_result,
+        "health_after": health_after,
+        "process_running_after": success,
+        "success": success,
+        "reason": reason,
+    }
+
+
+def _recovery_index_entry(artifact, result):
+    return {
+        "artifact": artifact,
+        "timestamp": result["timestamp"],
+        "executed_action": result["executed_action"],
+        "verification_result": result["verification_result"],
+        "success": result["success"],
+        "contract_id": result["contract_id"],
+        "reason": result["reason"],
+        "health_after": result["health_after"],
+        "recovery_id": result["recovery_id"],
+    }
