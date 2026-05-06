@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from asa_ops.artifact_index import rebuild_index
 from asa_ops.cli import main
+from asa_ops.ops_report import ops_report
 from asa_ops.plan_runner import PlanRunFailed, run_plan
 from asa_ops.profile import Runtime, load_profile
 from asa_ops.presets import format_game_user_settings, merge_presets
@@ -1351,6 +1352,122 @@ class MinimalV0Tests(TestCase):
             artifacts = sorted(path.name for path in (generated_root / "asa-local" / "recoveries").glob("*.json"))
 
         self.assertEqual(artifacts, ["2026-05-06T01-02-03Z.json", "2026-05-06T01-02-04Z.json", "index.json"])
+
+    def test_ops_report_healthy(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="healthy", recommendation="none", contract_eligible=False)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.ops_report._process_running", return_value=True):
+                    output = ops_report(profile)
+
+        self.assertIn("current_state: healthy", output)
+        self.assertIn("latest_health: READY", output)
+        self.assertIn("process_running: true", output)
+        self.assertIn("recommended_next_step: none", output)
+
+    def test_ops_report_stopped_runtime(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.ops_report._process_running", return_value=False):
+                    output = ops_report(profile)
+
+        self.assertIn("current_state: stopped", output)
+        self.assertIn("observed_state: stopped", output)
+        self.assertIn("recommendation: restart_candidate", output)
+        self.assertIn("recommended_next_step: supervised_recover_available", output)
+
+    def test_ops_report_unstable_runtime(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="unstable", recommendation="investigate_runtime", contract_eligible=False)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.ops_report._process_running", return_value=False):
+                    output = ops_report(profile)
+
+        self.assertIn("current_state: unstable", output)
+        self.assertIn("recommended_next_step: inspect_logs", output)
+
+    def test_ops_report_recovery_contract_rendering(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                output = ops_report(profile)
+
+        self.assertIn("allowed_action: restart_once", output)
+        self.assertIn("eligible: True", output)
+        self.assertIn("verification_required: health_ready", output)
+
+    def test_ops_report_latest_recovery_rendering(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                output = ops_report(profile)
+
+        self.assertIn("verification_result: recovery_succeeded", output)
+        self.assertIn("success: True", output)
+        self.assertIn("health_after: READY", output)
+
+    def test_ops_report_deterministic_next_step_mapping(self):
+        profile = load_profile("asa-local")
+        cases = [
+            ("healthy", "none", False, "none"),
+            ("stopped", "restart_candidate", False, "derive_recovery_contract"),
+            ("unknown", "observe", False, "manual_intervention"),
+            ("starting", "observe", False, "observe"),
+        ]
+        for observed_state, recommendation, eligible, expected in cases:
+            with TemporaryDirectory() as temp_dir:
+                generated_root = _write_ops_report_state(temp_dir, observed_state=observed_state, recommendation=recommendation, contract_eligible=eligible)
+
+                with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                    output = ops_report(profile)
+
+            self.assertIn(f"recommended_next_step: {expected}", output)
+
+    def test_ops_report_read_only_guarantee(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+            files = [path for path in generated_root.rglob("*") if path.is_file()]
+            before = {path: path.read_text(encoding="utf-8") for path in files}
+            stdout = StringIO()
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with redirect_stdout(stdout):
+                    exit_code = main(["ops-report", "asa-local"])
+
+            after = {path: path.read_text(encoding="utf-8") for path in files}
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("OPS REPORT", stdout.getvalue())
+        self.assertEqual(before, after)
+
+    def test_ops_report_missing_artifact_fallback_handling(self):
+        profile = load_profile("asa-local")
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.ops_report.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.ops_report._process_running", return_value=False):
+                    output = ops_report(profile)
+
+        self.assertIn("current_state: unknown", output)
+        self.assertIn("observed_state: UNKNOWN", output)
+        self.assertIn("allowed_action: UNKNOWN", output)
+        self.assertIn("verification_result: UNKNOWN", output)
+        self.assertIn("recent_failures: 0", output)
+        self.assertIn("trend_summary: insufficient_history", output)
+        self.assertIn("recommended_next_step: manual_intervention", output)
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
@@ -3069,3 +3186,93 @@ def _recovery_index_entry(artifact, result):
         "health_after": result["health_after"],
         "recovery_id": result["recovery_id"],
     }
+
+
+def _write_ops_report_state(temp_dir, observed_state, recommendation, contract_eligible):
+    generated_root = Path(temp_dir) / "generated"
+    profile_root = generated_root / "asa-local"
+    profile_root.mkdir(parents=True)
+    (profile_root / "health-state.json").write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+
+    watch_dir = profile_root / "watch-observations"
+    watch_dir.mkdir()
+    (watch_dir / "2026-05-06T01-02-03Z.json").write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-05-06T01:02:03Z",
+                "profile": "asa-local",
+                "observed_state": observed_state,
+                "recommendation": recommendation,
+                "reason": "test watch reason",
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    contracts_dir = profile_root / "recovery-contracts"
+    contracts_dir.mkdir()
+    (contracts_dir / "2026-05-06T01-02-04Z.json").write_text(
+        json.dumps(
+            {
+                "contract_id": "contract-1",
+                "derived_at": "2026-05-06T01:02:04Z",
+                "contract": {
+                    "allowed_action": "restart_once",
+                    "eligible": contract_eligible,
+                    "verification_required": "health_ready",
+                },
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    recoveries = profile_root / "recoveries"
+    recoveries.mkdir()
+    recovery = _recovery_result(
+        "asa-local-2026-05-06T01-02-05Z",
+        "2026-05-06T01:02:05Z",
+        "contract-1",
+        "recovery_succeeded",
+        "READY",
+        True,
+        "runtime returned to READY state",
+    )
+    (recoveries / "2026-05-06T01-02-05Z.json").write_text(json.dumps(recovery, indent=2) + "\n", encoding="utf-8")
+    (recoveries / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:02:06Z",
+                "artifacts": [_recovery_index_entry("2026-05-06T01-02-05Z.json", recovery)],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    plan_runs = profile_root / "plan-runs"
+    plan_runs.mkdir()
+    (plan_runs / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:02:07Z",
+                "artifacts": [
+                    _query_index_entry("run-5.json", "2026-05-06T01:02:07Z", "success", "became_ready", "READY", 1.0),
+                    _query_index_entry("run-4.json", "2026-05-06T01:02:06Z", "success", "became_ready", "READY", 1.0),
+                    _query_index_entry("run-3.json", "2026-05-06T01:02:05Z", "failed", "health_check_failed", "NOT_READY", 1.0),
+                    _query_index_entry("run-2.json", "2026-05-06T01:02:04Z", "success", "became_ready", "READY", 1.0),
+                    _query_index_entry("run-1.json", "2026-05-06T01:02:03Z", "success", "became_ready", "READY", 1.0),
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return generated_root

@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from .artifact_index import rebuild_index
+from .ops_report import ops_report
 from .plan_runner import PlanRunFailed, run_plan
 from .profile import load_profile
 from .query_runs import query_runs
@@ -45,6 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     recover_parser = subparsers.add_parser("recover")
     recover_parser.add_argument("profile_id")
+
+    ops_report_parser = subparsers.add_parser("ops-report")
+    ops_report_parser.add_argument("profile_id")
 
     recovery_history_parser = subparsers.add_parser("recovery-history")
     recovery_history_parser.add_argument("profile_id")
@@ -120,6 +124,14 @@ def main(argv: list[str] | None = None) -> int:
         try:
             profile = load_profile(args.profile_id)
             print(recover(profile))
+        except ValueError as exc:
+            parser.exit(1, f"{exc}\n")
+        return 0
+
+    if args.command == "ops-report":
+        try:
+            profile = load_profile(args.profile_id)
+            print(ops_report(profile))
         except ValueError as exc:
             parser.exit(1, f"{exc}\n")
         return 0
