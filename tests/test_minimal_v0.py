@@ -231,6 +231,11 @@ class MinimalV0Tests(TestCase):
                     "runtime_ended_in": "UNKNOWN",
                     "became_ready_before_failure": False,
                 },
+                "outcome": {
+                    "status": "success",
+                    "classification": "completed_without_transitions",
+                    "explanation": "Plan completed without runtime transitions",
+                },
                 "steps": [
                     {"name": "doctor", "status": "ok"},
                     {"name": "stop", "status": "ok"},
@@ -287,6 +292,11 @@ class MinimalV0Tests(TestCase):
                     "reason": "step_failed",
                     "runtime_ended_in": "UNKNOWN",
                     "became_ready_before_failure": False,
+                },
+                "outcome": {
+                    "status": "failed",
+                    "classification": "failed",
+                    "explanation": "Plan execution failed",
                 },
                 "steps": [
                     {"name": "doctor", "status": "ok"},
@@ -383,6 +393,14 @@ class MinimalV0Tests(TestCase):
                 "ended_not_ready": False,
             },
         )
+        self.assertEqual(
+            result["outcome"],
+            {
+                "status": "success",
+                "classification": "became_ready",
+                "explanation": "Plan completed and runtime ended READY",
+            },
+        )
 
     def test_run_plan_result_ignores_unrelated_events(self):
         with TemporaryDirectory() as temp_dir:
@@ -459,6 +477,41 @@ class MinimalV0Tests(TestCase):
         )
         self.assertEqual(result["failure_summary"]["runtime_ended_in"], "STOPPED")
 
+    def test_run_plan_outcome_success_with_transitions_but_not_ready_is_completed(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
+            started_at = datetime(2026, 5, 6, 1, 2, 3, tzinfo=timezone.utc)
+            completed_at = datetime(2026, 5, 6, 1, 2, 8, tzinfo=timezone.utc)
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "stop"]}),
+                encoding="utf-8",
+            )
+            events_path = generated_root / "asa-local" / "events.jsonl"
+            events_path.parent.mkdir(parents=True)
+            events_path.write_text(
+                '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:05+00:00","from":"UNKNOWN","to":"STARTING","reason":"starting_log_detected"}\n',
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.plan_runner.doctor_profile", return_value="doctor output"):
+                with patch("asa_ops.plan_runner.stop_server", return_value="stop output"):
+                    with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                        with patch("asa_ops.plan_runner._now", side_effect=[started_at, completed_at]):
+                            run_plan(str(plan_path))
+
+            result_path = generated_root / "asa-local" / "plan-runs" / "2026-05-06T01-02-03Z.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            result["outcome"],
+            {
+                "status": "success",
+                "classification": "completed",
+                "explanation": "Plan completed",
+            },
+        )
+
     def test_run_plan_failure_summary_records_health_failure(self):
         with TemporaryDirectory() as temp_dir:
             plan_path = Path(temp_dir) / "plan.json"
@@ -499,6 +552,50 @@ class MinimalV0Tests(TestCase):
                 "became_ready_before_failure": False,
             },
         )
+        self.assertEqual(
+            result["outcome"],
+            {
+                "status": "failed",
+                "classification": "health_check_failed",
+                "explanation": "Plan failed because runtime was not READY",
+            },
+        )
+
+    def test_run_plan_outcome_runtime_stopped_for_non_health_failure(self):
+        with TemporaryDirectory() as temp_dir:
+            plan_path = Path(temp_dir) / "plan.json"
+            generated_root = Path(temp_dir) / "generated"
+            started_at = datetime(2026, 5, 6, 1, 2, 3, tzinfo=timezone.utc)
+            completed_at = datetime(2026, 5, 6, 1, 2, 8, tzinfo=timezone.utc)
+            plan_path.write_text(
+                json.dumps({"profile": "asa-local", "steps": ["doctor", "timeline"]}),
+                encoding="utf-8",
+            )
+            events_path = generated_root / "asa-local" / "events.jsonl"
+            events_path.parent.mkdir(parents=True)
+            events_path.write_text(
+                '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:05+00:00","from":"READY","to":"STOPPED","reason":"ready_log_but_process_missing"}\n',
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.plan_runner.doctor_profile", return_value="doctor output"):
+                with patch("asa_ops.plan_runner.timeline_server", side_effect=RuntimeError("timeline failed")):
+                    with patch("asa_ops.plan_runner.GENERATED_ROOT", generated_root):
+                        with patch("asa_ops.plan_runner._now", side_effect=[started_at, completed_at]):
+                            with self.assertRaises(PlanRunFailed):
+                                run_plan(str(plan_path))
+
+            result_path = generated_root / "asa-local" / "plan-runs" / "2026-05-06T01-02-03Z.json"
+            result = json.loads(result_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            result["outcome"],
+            {
+                "status": "failed",
+                "classification": "runtime_stopped",
+                "explanation": "Plan failed and runtime ended STOPPED",
+            },
+        )
 
     def test_run_plan_failure_summary_marks_ready_before_failure(self):
         with TemporaryDirectory() as temp_dir:
@@ -536,6 +633,14 @@ class MinimalV0Tests(TestCase):
                 "reason": "step_failed",
                 "runtime_ended_in": "READY",
                 "became_ready_before_failure": True,
+            },
+        )
+        self.assertEqual(
+            result["outcome"],
+            {
+                "status": "failed",
+                "classification": "failed_after_ready",
+                "explanation": "Plan failed after runtime previously became READY",
             },
         )
 

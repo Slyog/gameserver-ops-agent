@@ -149,6 +149,7 @@ def _write_plan_result(
     completed_at = _now()
     observed_transitions = _observed_transitions(profile_id, started_at, completed_at)
     runtime_summary = _runtime_summary(observed_transitions)
+    failure_summary = _failure_summary(status, failed_step, reason, runtime_summary)
     result = {
         "plan": plan_path,
         "profile": profile_id,
@@ -158,7 +159,8 @@ def _write_plan_result(
         "duration_seconds": round((completed_at - started_at).total_seconds(), 3),
         "observed_transitions": observed_transitions,
         "runtime_summary": runtime_summary,
-        "failure_summary": _failure_summary(status, failed_step, reason, runtime_summary),
+        "failure_summary": failure_summary,
+        "outcome": _outcome(runtime_summary, failure_summary),
     }
     if failed_step is not None:
         result["failed_step"] = failed_step
@@ -235,6 +237,51 @@ def _failure_summary(
         "reason": reason if failed else None,
         "runtime_ended_in": runtime_summary.get("ended_in", "UNKNOWN"),
         "became_ready_before_failure": failed and runtime_summary.get("became_ready") is True,
+    }
+
+
+def _outcome(runtime_summary: dict[str, object], failure_summary: dict[str, object]) -> dict[str, str]:
+    if failure_summary["failed"] is False:
+        if runtime_summary["ended_ready"] is True:
+            return {
+                "status": "success",
+                "classification": "became_ready",
+                "explanation": "Plan completed and runtime ended READY",
+            }
+        if runtime_summary["transition_count"] == 0:
+            return {
+                "status": "success",
+                "classification": "completed_without_transitions",
+                "explanation": "Plan completed without runtime transitions",
+            }
+        return {
+            "status": "success",
+            "classification": "completed",
+            "explanation": "Plan completed",
+        }
+
+    if failure_summary["reason"] == "health_not_ready":
+        return {
+            "status": "failed",
+            "classification": "health_check_failed",
+            "explanation": "Plan failed because runtime was not READY",
+        }
+    if runtime_summary["ended_stopped"] is True:
+        return {
+            "status": "failed",
+            "classification": "runtime_stopped",
+            "explanation": "Plan failed and runtime ended STOPPED",
+        }
+    if runtime_summary["became_ready"] is True:
+        return {
+            "status": "failed",
+            "classification": "failed_after_ready",
+            "explanation": "Plan failed after runtime previously became READY",
+        }
+    return {
+        "status": "failed",
+        "classification": "failed",
+        "explanation": "Plan execution failed",
     }
 
 
