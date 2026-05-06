@@ -30,6 +30,7 @@ python -m asa_ops stats asa-local
 python -m asa_ops trends asa-local
 python -m asa_ops watch-once asa-local
 python -m asa_ops recovery-contracts asa-local
+python -m asa_ops recover asa-local
 python -m asa_ops replay asa-local
 python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 ```
@@ -51,6 +52,7 @@ python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 - `trends` derives deterministic operational trend signals from persisted plan artifacts.
 - `watch-once` observes current runtime truth once and writes a deterministic recommendation artifact without executing recovery.
 - `recovery-contracts` derives declarative recovery contracts without executing recovery.
+- `recover` executes at most one supervised `restart_once` action from the latest eligible recovery contract, then verifies and persists the outcome.
 - `replay` renders persisted runtime history without executing server actions.
 - `replay-plan` renders one persisted plan artifact without executing server actions.
 
@@ -108,6 +110,7 @@ This is intentional:
 - `trends <profile_id>` derives deterministic recent-history trend signals from indexed plan artifacts.
 - `watch-once <profile_id>` performs one deterministic observation pass over current runtime truth plus persisted history and writes `.generated\<profile_id>\watch-observations\<timestamp>.json`.
 - `recovery-contracts <profile_id>` maps current observation semantics to explicit allowed recovery actions and verification requirements under `.generated\<profile_id>\recovery-contracts\`.
+- `recover <profile_id>` loads the latest recovery contract and, only when eligible with `allowed_action=restart_once`, performs one supervised restart action, verifies runtime truth, appends recovery events, and writes `.generated\<profile_id>\recoveries\<timestamp>.json`.
 - `replay <profile_id>` renders the latest persisted plan artifact for a profile.
 - `replay-plan <artifact_path>` renders one persisted plan artifact.
 
