@@ -14,6 +14,7 @@ from asa_ops.cli import main
 from asa_ops.plan_runner import PlanRunFailed, run_plan
 from asa_ops.profile import Runtime, load_profile
 from asa_ops.presets import format_game_user_settings, merge_presets
+from asa_ops.query_runs import query_runs
 from asa_ops.replay import replay_plan, replay_profile
 from asa_ops.server import doctor_profile, events_file_path, game_user_settings_path, generate_config, generate_start_script, health_server, health_state_file_path, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 
@@ -301,6 +302,140 @@ class MinimalV0Tests(TestCase):
                     second = second_path.read_text(encoding="utf-8")
 
         self.assertEqual(first, second)
+
+    def test_query_runs_lists_indexed_artifacts(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            (plan_runs / "index.json").write_text(
+                json.dumps(
+                    {
+                        "profile": "asa-local",
+                        "generated_at": "2026-05-06T01:02:05Z",
+                        "artifacts": [
+                            _query_index_entry("newer.json", "2026-05-06T01:02:04Z", "success", "became_ready", "READY", 1.25),
+                            _query_index_entry("older.json", "2026-05-06T01:02:03Z", "failed", "health_check_failed", "NOT_READY", 2.5),
+                        ],
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            with patch("asa_ops.query_runs.GENERATED_ROOT", generated_root):
+                output = query_runs("asa-local")
+
+        self.assertEqual(
+            output,
+            "\n".join(
+                [
+                    "PLAN RUNS",
+                    "---------",
+                    "artifact | started_at | status | classification | runtime_ended_in | duration_seconds",
+                    "newer.json | 2026-05-06T01:02:04Z | success | became_ready | READY | 1.25",
+                    "older.json | 2026-05-06T01:02:03Z | failed | health_check_failed | NOT_READY | 2.5",
+                ]
+            ),
+        )
+
+    def test_query_runs_status_filter_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_query_index(temp_dir)
+
+            with patch("asa_ops.query_runs.GENERATED_ROOT", generated_root):
+                output = query_runs("asa-local", status="failed")
+
+        self.assertIn("failed.json | 2026-05-06T01:02:03Z | failed | health_check_failed | NOT_READY | 2.5", output)
+        self.assertNotIn("success.json", output)
+
+    def test_query_runs_classification_filter_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_query_index(temp_dir)
+
+            with patch("asa_ops.query_runs.GENERATED_ROOT", generated_root):
+                output = query_runs("asa-local", classification="became_ready")
+
+        self.assertIn("success.json | 2026-05-06T01:02:04Z | success | became_ready | READY | 1.25", output)
+        self.assertNotIn("failed.json", output)
+
+    def test_query_runs_ended_in_filter_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_query_index(temp_dir)
+
+            with patch("asa_ops.query_runs.GENERATED_ROOT", generated_root):
+                output = query_runs("asa-local", ended_in="NOT_READY")
+
+        self.assertIn("failed.json | 2026-05-06T01:02:03Z | failed | health_check_failed | NOT_READY | 2.5", output)
+        self.assertNotIn("success.json", output)
+
+    def test_query_runs_limit_works(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_query_index(temp_dir)
+
+            with patch("asa_ops.query_runs.GENERATED_ROOT", generated_root):
+                output = query_runs("asa-local", limit=1)
+
+        self.assertIn("success.json | 2026-05-06T01:02:04Z | success | became_ready | READY | 1.25", output)
+        self.assertNotIn("failed.json", output)
+
+    def test_query_runs_missing_index_works_from_artifacts(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            plan_runs = generated_root / "asa-local" / "plan-runs"
+            plan_runs.mkdir(parents=True)
+            artifact = _sample_plan_artifact()
+            artifact["started_at"] = "2026-05-06T01:02:03Z"
+            artifact["duration_seconds"] = 5.0
+            (plan_runs / "2026-05-06T01-02-03.000000Z.json").write_text(json.dumps(artifact) + "\n", encoding="utf-8")
+
+            with patch("asa_ops.query_runs.GENERATED_ROOT", generated_root):
+                output = query_runs("asa-local")
+
+        self.assertEqual(
+            output,
+            "\n".join(
+                [
+                    "PLAN RUNS",
+                    "---------",
+                    "artifact | started_at | status | classification | runtime_ended_in | duration_seconds",
+                    "2026-05-06T01-02-03.000000Z.json | 2026-05-06T01:02:03Z | success | became_ready | READY | 5.0",
+                ]
+            ),
+        )
+        self.assertFalse((plan_runs / "index.json").exists())
+
+    def test_query_runs_no_matches_prints_deterministic_message(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_query_index(temp_dir)
+
+            with patch("asa_ops.query_runs.GENERATED_ROOT", generated_root):
+                output = query_runs("asa-local", classification="runtime_stopped")
+
+        self.assertEqual(output, "[query-runs] profile=asa-local -> no matching plan runs")
+
+    def test_query_runs_does_not_mutate_runtime_files(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_query_index(temp_dir)
+            profile_root = generated_root / "asa-local"
+            events_path = profile_root / "events.jsonl"
+            state_path = profile_root / "health-state.json"
+            events_path.write_text('{"event":"server_ready","profile":"asa-local","timestamp":"2026-05-06T01:02:03Z"}\n', encoding="utf-8")
+            state_path.write_text('{\n  "state": "READY"\n}\n', encoding="utf-8")
+            before = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+            }
+
+            with patch("asa_ops.query_runs.GENERATED_ROOT", generated_root):
+                query_runs("asa-local", status="success")
+
+            after = {
+                events_path: events_path.read_text(encoding="utf-8"),
+                state_path: state_path.read_text(encoding="utf-8"),
+            }
+
+        self.assertEqual(before, after)
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
@@ -1696,3 +1831,36 @@ def _sample_plan_artifact(profile="asa-local"):
             {"name": "health", "status": "ok"},
         ],
     }
+
+
+def _query_index_entry(artifact, started_at, status, classification, runtime_ended_in, duration_seconds):
+    return {
+        "artifact": artifact,
+        "started_at": started_at,
+        "completed_at": "2026-05-06T01:02:08Z",
+        "duration_seconds": duration_seconds,
+        "status": status,
+        "classification": classification,
+        "runtime_ended_in": runtime_ended_in,
+    }
+
+
+def _write_query_index(temp_dir):
+    generated_root = Path(temp_dir) / "generated"
+    plan_runs = generated_root / "asa-local" / "plan-runs"
+    plan_runs.mkdir(parents=True)
+    (plan_runs / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:02:05Z",
+                "artifacts": [
+                    _query_index_entry("success.json", "2026-05-06T01:02:04Z", "success", "became_ready", "READY", 1.25),
+                    _query_index_entry("failed.json", "2026-05-06T01:02:03Z", "failed", "health_check_failed", "NOT_READY", 2.5),
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return generated_root

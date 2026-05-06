@@ -6,6 +6,7 @@ from pathlib import Path
 from .artifact_index import rebuild_index
 from .plan_runner import PlanRunFailed, run_plan
 from .profile import load_profile
+from .query_runs import query_runs
 from .replay import replay_plan, replay_profile
 from .server import doctor_profile, generate_config, generate_start_script, health_server, install_server, read_logs, start_server, status_server, stop_server, timeline_server
 
@@ -29,6 +30,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     rebuild_index_parser = subparsers.add_parser("rebuild-index")
     rebuild_index_parser.add_argument("profile_id")
+
+    query_runs_parser = subparsers.add_parser("query-runs")
+    query_runs_parser.add_argument("profile_id")
+    query_runs_parser.add_argument("--status", choices=["success", "failed"])
+    query_runs_parser.add_argument("--classification")
+    query_runs_parser.add_argument("--ended-in", dest="ended_in")
+    query_runs_parser.add_argument("--limit", type=int)
 
     return parser
 
@@ -57,6 +65,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "rebuild-index":
         index_path = rebuild_index(args.profile_id)
         print(f"[index] profile={args.profile_id} -> wrote {index_path}")
+        return 0
+
+    if args.command == "query-runs":
+        print(
+            query_runs(
+                args.profile_id,
+                status=args.status,
+                classification=args.classification,
+                ended_in=args.ended_in,
+                limit=args.limit,
+            )
+        )
         return 0
 
     if args.command == "doctor":

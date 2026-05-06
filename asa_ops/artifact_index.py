@@ -46,6 +46,14 @@ def latest_artifact_from_index(profile_id: str, generated_root: Path | None = No
     return index_path.parent / artifact
 
 
+def artifact_entries_from_files(profile_id: str, generated_root: Path | None = None) -> list[dict[str, object]]:
+    root = GENERATED_ROOT if generated_root is None else generated_root
+    plan_runs_dir = root / profile_id / "plan-runs"
+    if not plan_runs_dir.exists():
+        return []
+    return [_artifact_entry(path) for path in _artifact_paths(plan_runs_dir)]
+
+
 def _artifact_paths(plan_runs_dir: Path) -> list[Path]:
     paths = [path for path in plan_runs_dir.glob("*.json") if path.name != "index.json"]
     return sorted(paths, key=_artifact_sort_key, reverse=True)
