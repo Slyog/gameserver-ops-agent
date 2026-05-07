@@ -60,13 +60,14 @@ def ops_report(profile: ServerProfile) -> str:
     return "\n".join(lines)
 
 
-def ops_summary(profile: ServerProfile) -> dict[str, object]:
-    health = _latest_health(profile)
-    process_running = _process_running(profile)
-    watch = _latest_json(GENERATED_ROOT / profile.id / "watch-observations")
-    contract_artifact = _latest_json(GENERATED_ROOT / profile.id / "recovery-contracts")
-    recovery = _latest_recovery(profile.id)
-    plan_entries = _plan_entries(profile.id)
+def ops_summary(profile: ServerProfile, generated_root: Path | None = None) -> dict[str, object]:
+    root = GENERATED_ROOT if generated_root is None else generated_root
+    health = _latest_health(profile, root)
+    process_running = _process_running(profile, root)
+    watch = _latest_json(root / profile.id / "watch-observations")
+    contract_artifact = _latest_json(root / profile.id / "recovery-contracts")
+    recovery = _latest_recovery(profile.id, root)
+    plan_entries = _plan_entries(profile.id, root)
     latest_contract = _contract_payload(contract_artifact)
 
     current_state = _current_state(health, process_running, watch)
@@ -107,16 +108,16 @@ def ops_summary(profile: ServerProfile) -> dict[str, object]:
     }
 
 
-def _latest_health(profile: ServerProfile) -> str:
-    state_path = health_state_file_path(profile, GENERATED_ROOT)
+def _latest_health(profile: ServerProfile, generated_root: Path) -> str:
+    state_path = health_state_file_path(profile, generated_root)
     if not state_path.exists():
         return "UNKNOWN"
     data = json.loads(state_path.read_text(encoding="utf-8"))
     return _value(data, "state")
 
 
-def _process_running(profile: ServerProfile) -> bool:
-    path = process_file_path(profile, GENERATED_ROOT)
+def _process_running(profile: ServerProfile, generated_root: Path) -> bool:
+    path = process_file_path(profile, generated_root)
     if not path.exists():
         return False
     pid = _read_process_pid(path)
@@ -148,8 +149,8 @@ def _latest_json(directory: Path) -> dict[str, object]:
     return {}
 
 
-def _latest_recovery(profile_id: str) -> dict[str, object]:
-    recoveries_dir = GENERATED_ROOT / profile_id / "recoveries"
+def _latest_recovery(profile_id: str, generated_root: Path) -> dict[str, object]:
+    recoveries_dir = generated_root / profile_id / "recoveries"
     index_path = recoveries_dir / "index.json"
     if index_path.exists():
         data = json.loads(index_path.read_text(encoding="utf-8"))
@@ -168,15 +169,15 @@ def _contract_payload(contract_artifact: dict[str, object]) -> dict[str, object]
     return {}
 
 
-def _plan_entries(profile_id: str) -> list[dict[str, object]]:
-    index_path = index_file_path(profile_id, GENERATED_ROOT)
+def _plan_entries(profile_id: str, generated_root: Path) -> list[dict[str, object]]:
+    index_path = index_file_path(profile_id, generated_root)
     if index_path.exists():
         data = json.loads(index_path.read_text(encoding="utf-8"))
         artifacts = data.get("artifacts")
         if isinstance(artifacts, list):
             return [entry for entry in artifacts if isinstance(entry, dict)]
         return []
-    return artifact_entries_from_files(profile_id, GENERATED_ROOT)
+    return artifact_entries_from_files(profile_id, generated_root)
 
 
 def _failed_count(entries: list[dict[str, object]]) -> int:

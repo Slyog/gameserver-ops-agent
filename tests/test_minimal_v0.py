@@ -1,4 +1,5 @@
 import json
+import threading
 from dataclasses import replace
 from datetime import datetime, timezone
 from io import StringIO
@@ -8,6 +9,8 @@ from unittest import TestCase
 from unittest.mock import patch
 from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from asa_ops.artifact_index import rebuild_index
 from asa_ops.cli import main
@@ -24,6 +27,7 @@ from asa_ops.server import doctor_profile, events_file_path, game_user_settings_
 from asa_ops.snapshot import create_snapshot
 from asa_ops.stats import runtime_statistics
 from asa_ops.trends import runtime_trends
+from asa_ops.ui import create_ui_server, render_ui
 from asa_ops.watch import watch_once
 
 
@@ -1607,6 +1611,97 @@ class MinimalV0Tests(TestCase):
             snapshot = json.loads((generated_root / "asa-local" / "snapshots" / "2026-05-06T01-02-08Z.json").read_text(encoding="utf-8"))
 
         self.assertEqual(snapshot["next_step"]["recommended_next_step"], "none")
+
+    def test_ui_server_starts_on_loopback(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            server = create_ui_server(port=0, generated_root=generated_root)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            try:
+                response = urlopen(f"http://127.0.0.1:{server.server_port}", timeout=5)
+                body = response.read().decode("utf-8")
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
+        self.assertEqual(response.status, 200)
+        self.assertIn("Runtime Ledger", body)
+        self.assertIn("local read-only operational console", body)
+
+    def test_ui_timeline_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn("Runtime Timeline", html)
+        self.assertIn("health_transition: READY -&gt; STOPPED", html)
+        self.assertIn("watch observation", html)
+        self.assertIn("restart_once -&gt; recovery_succeeded", html)
+        self.assertIn("snapshot_created", html)
+
+    def test_ui_recovery_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn("Recovery History", html)
+        self.assertIn("restart_once", html)
+        self.assertIn("recovery_succeeded", html)
+        self.assertIn("<td>True</td>", html)
+        self.assertIn("READY", html)
+
+    def test_ui_snapshot_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn("Snapshot Browser", html)
+        self.assertIn("asa-local-2026-05-06T01-02-08Z", html)
+        self.assertIn("stopped", html)
+        self.assertIn("stable", html)
+        self.assertIn("supervised_recover_available", html)
+
+    def test_ui_missing_artifact_fallback_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn("current_state", html)
+        self.assertIn("UNKNOWN", html)
+        self.assertIn("no persisted timeline artifacts found", html)
+        self.assertIn("no recovery executions found", html)
+        self.assertIn("no snapshots found", html)
+
+    def test_ui_read_only_guarantee(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+            before = _file_contents(generated_root)
+            server = create_ui_server(port=0, generated_root=generated_root)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            try:
+                urlopen(f"http://127.0.0.1:{server.server_port}", timeout=5).read()
+                request = Request(f"http://127.0.0.1:{server.server_port}", method="POST", data=b"mutate=true")
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(request, timeout=5)
+                error.exception.close()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+
+            after = _file_contents(generated_root)
+
+        self.assertEqual(error.exception.code, 405)
+        self.assertEqual(before, after)
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:
@@ -3415,3 +3510,62 @@ def _write_ops_report_state(temp_dir, observed_state, recommendation, contract_e
         encoding="utf-8",
     )
     return generated_root
+
+
+def _write_ui_state(temp_dir):
+    generated_root = _write_ops_report_state(temp_dir, observed_state="stopped", recommendation="restart_candidate", contract_eligible=True)
+    profile_root = generated_root / "asa-local"
+    (profile_root / "events.jsonl").write_text(
+        "\n".join(
+            [
+                '{"event":"health_transition","profile":"asa-local","timestamp":"2026-05-06T01:02:01Z","from":"READY","to":"STOPPED","reason":"ready_log_but_process_missing"}',
+                '{"event":"recovery_started","profile":"asa-local","timestamp":"2026-05-06T01:02:05Z","recovery_id":"asa-local-2026-05-06T01-02-05Z","contract_id":"contract-1","verification_result":"recovery_started"}',
+                '{"event":"recovery_verified","profile":"asa-local","timestamp":"2026-05-06T01:02:06Z","recovery_id":"asa-local-2026-05-06T01-02-05Z","contract_id":"contract-1","verification_result":"recovery_succeeded"}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    snapshots = profile_root / "snapshots"
+    snapshots.mkdir()
+    snapshot = {
+        "metadata": {
+            "snapshot_id": "asa-local-2026-05-06T01-02-08Z",
+            "timestamp": "2026-05-06T01:02:08Z",
+            "profile": "asa-local",
+        },
+        "current_runtime": {"current_state": "stopped"},
+        "recent_history": {"trend_summary": "stable"},
+        "next_step": {"recommended_next_step": "supervised_recover_available"},
+    }
+    (snapshots / "2026-05-06T01-02-08Z.json").write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+    (snapshots / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:02:09Z",
+                "artifacts": [
+                    {
+                        "artifact": "2026-05-06T01-02-08Z.json",
+                        "snapshot_id": "asa-local-2026-05-06T01-02-08Z",
+                        "timestamp": "2026-05-06T01:02:08Z",
+                        "current_state": "stopped",
+                        "trend_summary": "stable",
+                        "recommended_next_step": "supervised_recover_available",
+                    }
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return generated_root
+
+
+def _file_contents(root):
+    return {
+        path.relative_to(root): path.read_text(encoding="utf-8")
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }

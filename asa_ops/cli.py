@@ -16,6 +16,7 @@ from .server import doctor_profile, generate_config, generate_start_script, heal
 from .snapshot import create_snapshot
 from .stats import runtime_statistics
 from .trends import runtime_trends
+from .ui import serve_ui
 from .watch import watch_once
 
 
@@ -75,6 +76,9 @@ def build_parser() -> argparse.ArgumentParser:
     query_runs_parser.add_argument("--classification")
     query_runs_parser.add_argument("--ended-in", dest="ended_in")
     query_runs_parser.add_argument("--limit", type=int)
+
+    ui_parser = subparsers.add_parser("ui")
+    ui_parser.add_argument("--port", type=int, default=8080)
 
     return parser
 
@@ -183,6 +187,13 @@ def main(argv: list[str] | None = None) -> int:
                 limit=args.limit,
             )
         )
+        return 0
+
+    if args.command == "ui":
+        try:
+            serve_ui(port=args.port)
+        except ValueError as exc:
+            parser.exit(1, f"{exc}\n")
         return 0
 
     if args.command == "doctor":
