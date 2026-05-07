@@ -1652,7 +1652,7 @@ class MinimalV0Tests(TestCase):
         self.assertIn("Recovery History", html)
         self.assertIn("restart_once", html)
         self.assertIn("recovery_succeeded", html)
-        self.assertIn("<td>True</td>", html)
+        self.assertIn("signal--ok", html)
         self.assertIn("READY", html)
 
     def test_ui_snapshot_rendering(self):
@@ -1666,6 +1666,70 @@ class MinimalV0Tests(TestCase):
         self.assertIn("stopped", html)
         self.assertIn("stable", html)
         self.assertIn("supervised_recover_available", html)
+
+    def test_ui_watch_section_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn("WATCH", html)
+        self.assertIn("observed_state", html)
+        self.assertIn("recommendation", html)
+        self.assertIn("reason", html)
+        self.assertIn("test watch reason", html)
+
+    def test_ui_recovery_contract_section_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn("RECOVERY CONTRACT", html)
+        self.assertIn("allowed_action", html)
+        self.assertIn("restart_once", html)
+        self.assertIn("eligible", html)
+        self.assertIn("verification_required", html)
+        self.assertIn("health_ready", html)
+
+    def test_ui_latest_recovery_section_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn("LATEST RECOVERY", html)
+        self.assertIn("verification_result", html)
+        self.assertIn("recovery_succeeded", html)
+        self.assertIn("success", html)
+        self.assertIn("health_after", html)
+
+    def test_ui_recent_history_section_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn("RECENT HISTORY", html)
+        self.assertIn("recent_failures", html)
+        self.assertIn("1", html)
+        self.assertIn("success_rate_last_5", html)
+        self.assertIn("80.0", html)
+        self.assertIn("trend_summary", html)
+        self.assertIn("failures_increasing", html)
+
+    def test_ui_status_badges_rendering(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_ui_state(temp_dir)
+
+            html = render_ui("asa-local", generated_root)
+
+        self.assertIn('class="signal signal--danger">stopped</span>', html)
+        self.assertIn('class="signal signal--ok">recovery_succeeded</span>', html)
+        self.assertIn('class="signal signal--warn">restart_candidate</span>', html)
+        self.assertIn('class="signal signal--warn">supervised_recover_available</span>', html)
+        self.assertIn("event--health", html)
+        self.assertIn("event--recovery-ok", html)
 
     def test_ui_missing_artifact_fallback_rendering(self):
         with TemporaryDirectory() as temp_dir:

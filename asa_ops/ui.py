@@ -343,6 +343,9 @@ def _line_count(path: Path) -> int:
 def _render_page(model: dict[str, object]) -> str:
     ops = _section(model, "ops")
     current = _section(ops, "current")
+    watch = _section(ops, "watch")
+    contract = _section(ops, "recovery_contract")
+    latest_recovery = _section(ops, "latest_recovery")
     history = _section(ops, "recent_history")
     next_step = _section(ops, "next_step")
     overview = _section(model, "overview")
@@ -353,24 +356,38 @@ def _render_page(model: dict[str, object]) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Runtime Ledger</title>
   <style>
-    :root {{ color-scheme: dark; --bg:#101214; --panel:#181b1f; --line:#2c3238; --text:#e2e6ea; --muted:#98a2ad; --accent:#7bd88f; --warn:#f4bf75; }}
+    :root {{ color-scheme: dark; --bg:#101214; --panel:#181b1f; --panel-soft:#14171a; --line:#2c3238; --line-soft:#22272d; --text:#e2e6ea; --muted:#98a2ad; --accent:#7bd88f; --warn:#f4bf75; --danger:#e06c75; --info:#61afef; }}
     * {{ box-sizing:border-box; }}
     body {{ margin:0; background:var(--bg); color:var(--text); font-family:Consolas, "SFMono-Regular", Menlo, monospace; font-size:14px; line-height:1.45; }}
     header {{ padding:18px 24px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:16px; align-items:flex-end; }}
     h1 {{ margin:0; font-size:18px; font-weight:700; letter-spacing:0; }}
-    main {{ padding:18px 24px 32px; display:grid; gap:16px; grid-template-columns:repeat(2, minmax(0, 1fr)); }}
-    section {{ border:1px solid var(--line); border-radius:6px; background:var(--panel); min-width:0; }}
-    h2 {{ margin:0; padding:10px 12px; border-bottom:1px solid var(--line); font-size:13px; color:var(--accent); text-transform:uppercase; letter-spacing:0; }}
+    main {{ padding:18px 24px 32px; display:grid; gap:14px; grid-template-columns:repeat(2, minmax(0, 1fr)); }}
+    section {{ border:1px solid var(--line); border-radius:6px; background:var(--panel); min-width:0; box-shadow:inset 0 1px 0 rgba(255,255,255,.02); }}
+    h2 {{ margin:0; padding:10px 12px; border-bottom:1px solid var(--line); background:var(--panel-soft); font-size:13px; color:var(--accent); text-transform:uppercase; letter-spacing:0; }}
     .content {{ padding:12px; }}
     .wide {{ grid-column:1 / -1; }}
-    .kv {{ display:grid; grid-template-columns:190px minmax(0, 1fr); gap:6px 12px; }}
+    .kv {{ display:grid; grid-template-columns:190px minmax(0, 1fr); gap:7px 12px; }}
     .key, .muted {{ color:var(--muted); }}
-    .value {{ overflow-wrap:anywhere; }}
+    .value {{ overflow-wrap:anywhere; min-width:0; }}
+    .signal {{ display:inline-flex; align-items:center; max-width:100%; min-height:22px; padding:2px 8px; border:1px solid var(--line); border-radius:999px; background:#15191d; color:var(--text); overflow-wrap:anywhere; }}
+    .signal--ok {{ border-color:#3f7250; color:var(--accent); background:#142018; }}
+    .signal--warn {{ border-color:#806c3f; color:var(--warn); background:#211d14; }}
+    .signal--danger {{ border-color:#7a454a; color:var(--danger); background:#241719; }}
+    .signal--info {{ border-color:#3d6385; color:var(--info); background:#141c24; }}
+    .signal--unknown {{ border-color:#4b535c; color:var(--muted); background:#15181c; }}
     table {{ width:100%; border-collapse:collapse; }}
-    th, td {{ padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; overflow-wrap:anywhere; }}
+    th, td {{ padding:8px 8px; border-bottom:1px solid var(--line-soft); text-align:left; vertical-align:middle; overflow-wrap:anywhere; }}
     th {{ color:var(--muted); font-weight:400; }}
-    .timeline {{ display:grid; gap:8px; }}
-    .event {{ display:grid; grid-template-columns:210px 170px minmax(0, 1fr); gap:10px; padding:8px 0; border-bottom:1px solid var(--line); }}
+    tbody tr:hover {{ background:#15191d; }}
+    .timeline {{ display:grid; gap:6px; }}
+    .event {{ display:grid; grid-template-columns:220px 190px minmax(0, 1fr); gap:10px; padding:9px 10px; border:1px solid var(--line-soft); border-left:3px solid var(--line); border-radius:5px; background:#14171a; }}
+    .event--health {{ border-left-color:var(--info); }}
+    .event--recovery-ok {{ border-left-color:var(--accent); }}
+    .event--recovery-failed {{ border-left-color:var(--danger); }}
+    .event--watch {{ border-left-color:var(--warn); }}
+    .event--snapshot {{ border-left-color:var(--muted); }}
+    .timestamp {{ color:var(--muted); white-space:nowrap; }}
+    .detail {{ min-width:0; overflow-wrap:anywhere; }}
     .empty {{ color:var(--warn); }}
     a {{ color:var(--text); text-decoration:none; border-bottom:1px solid var(--line); }}
     @media (max-width: 860px) {{ main {{ grid-template-columns:1fr; padding:14px; }} header {{ padding:14px; display:block; }} .event {{ grid-template-columns:1fr; gap:2px; }} .kv {{ grid-template-columns:1fr; }} }}
@@ -388,11 +405,11 @@ def _render_page(model: dict[str, object]) -> str:
     <section>
       <h2>Current Ops Report</h2>
       <div class="content kv">
-        {_kv("current_state", _value(current, "current_state"))}
-        {_kv("latest_health", _value(current, "latest_health"))}
+        {_kv_signal("current_state", _value(current, "current_state"))}
+        {_kv_signal("latest_health", _value(current, "latest_health"))}
         {_kv("process_running", _value(current, "process_running"))}
-        {_kv("trend_summary", _value(history, "trend_summary"))}
-        {_kv("recommended_next_step", _value(next_step, "recommended_next_step"))}
+        {_kv_signal("trend_summary", _value(history, "trend_summary"))}
+        {_kv_signal("recommended_next_step", _value(next_step, "recommended_next_step"))}
       </div>
     </section>
     <section>
@@ -401,6 +418,38 @@ def _render_page(model: dict[str, object]) -> str:
         {_kv("profile_name", _value(overview, "profile_name"))}
         {_kv("artifact_counts", _value(overview, "artifact_counts"))}
         {_kv("latest_runtime_state", _value(overview, "latest_runtime_state"))}
+      </div>
+    </section>
+    <section>
+      <h2>WATCH</h2>
+      <div class="content kv">
+        {_kv_signal("observed_state", _value(watch, "observed_state"))}
+        {_kv_signal("recommendation", _value(watch, "recommendation"))}
+        {_kv("reason", _value(watch, "reason"))}
+      </div>
+    </section>
+    <section>
+      <h2>RECOVERY CONTRACT</h2>
+      <div class="content kv">
+        {_kv_signal("allowed_action", _value(contract, "allowed_action"))}
+        {_kv_signal("eligible", _value(contract, "eligible"))}
+        {_kv_signal("verification_required", _value(contract, "verification_required"))}
+      </div>
+    </section>
+    <section>
+      <h2>LATEST RECOVERY</h2>
+      <div class="content kv">
+        {_kv_signal("verification_result", _value(latest_recovery, "verification_result"))}
+        {_kv_signal("success", _value(latest_recovery, "success"))}
+        {_kv_signal("health_after", _value(latest_recovery, "health_after"))}
+      </div>
+    </section>
+    <section>
+      <h2>RECENT HISTORY</h2>
+      <div class="content kv">
+        {_kv("recent_failures", _value(history, "recent_failures"))}
+        {_kv("success_rate_last_5", _value(history, "success_rate_last_5"))}
+        {_kv_signal("trend_summary", _value(history, "trend_summary"))}
       </div>
     </section>
     <section class="wide">
@@ -430,7 +479,7 @@ def _render_timeline(entries: list[object]) -> str:
     if not entries:
         return '<div class="empty">no persisted timeline artifacts found</div>'
     return "\n".join(
-        f'<div class="event"><span class="muted">{_e(_value(entry, "timestamp"))}</span><span>{_e(_value(entry, "kind"))}</span><span>{_e(_value(entry, "detail"))}</span></div>'
+        f'<div class="event {_event_class(_value(entry, "kind"), _value(entry, "detail"))}"><span class="timestamp">{_e(_value(entry, "timestamp"))}</span><span>{_badge(_value(entry, "kind"))}</span><span class="detail">{_e(_value(entry, "detail"))}</span></div>'
         for entry in entries
         if isinstance(entry, dict)
     )
@@ -442,10 +491,10 @@ def _render_recoveries(entries: list[object]) -> str:
     rows = "\n".join(
         "<tr>"
         f"<td>{_e(_value(entry, 'timestamp'))}</td>"
-        f"<td>{_e(_value(entry, 'action'))}</td>"
-        f"<td>{_e(_value(entry, 'verification_result'))}</td>"
-        f"<td>{_e(_value(entry, 'success'))}</td>"
-        f"<td>{_e(_value(entry, 'health_after'))}</td>"
+        f"<td>{_badge(_value(entry, 'action'))}</td>"
+        f"<td>{_badge(_value(entry, 'verification_result'))}</td>"
+        f"<td>{_badge(_value(entry, 'success'))}</td>"
+        f"<td>{_badge(_value(entry, 'health_after'))}</td>"
         "</tr>"
         for entry in entries
         if isinstance(entry, dict)
@@ -460,9 +509,9 @@ def _render_snapshots(entries: list[object]) -> str:
         "<tr>"
         f"<td>{_e(_value(entry, 'snapshot_id'))}</td>"
         f"<td>{_e(_value(entry, 'timestamp'))}</td>"
-        f"<td>{_e(_value(entry, 'current_state'))}</td>"
-        f"<td>{_e(_value(entry, 'trend_summary'))}</td>"
-        f"<td>{_e(_value(entry, 'recommended_next_step'))}</td>"
+        f"<td>{_badge(_value(entry, 'current_state'))}</td>"
+        f"<td>{_badge(_value(entry, 'trend_summary'))}</td>"
+        f"<td>{_badge(_value(entry, 'recommended_next_step'))}</td>"
         "</tr>"
         for entry in entries
         if isinstance(entry, dict)
@@ -495,6 +544,53 @@ def _value(data: dict[str, Any] | object, key: str) -> str:
 
 def _kv(key: str, value: str) -> str:
     return f'<div class="key">{_e(key)}</div><div class="value">{_e(value)}</div>'
+
+
+def _kv_signal(key: str, value: str) -> str:
+    return f'<div class="key">{_e(key)}</div><div class="value">{_badge(value)}</div>'
+
+
+def _badge(value: str) -> str:
+    return f'<span class="signal {_signal_class(value)}">{_e(value)}</span>'
+
+
+def _signal_class(value: str) -> str:
+    normalized = value.lower()
+    if normalized in {"ready", "healthy", "recovery_succeeded", "true", "none", "stable", "health_ready"}:
+        return "signal--ok"
+    if normalized in {"stopped", "not_ready", "recovery_failed", "failed", "false"} or "failed" in normalized:
+        return "signal--danger"
+    if normalized in {
+        "starting",
+        "restart_candidate",
+        "supervised_recover_available",
+        "derive_recovery_contract",
+        "inspect_logs",
+        "manual_intervention",
+        "failures_increasing",
+        "unstable",
+    }:
+        return "signal--warn"
+    if normalized in {"unknown", "insufficient_history"}:
+        return "signal--unknown"
+    if normalized.startswith("recovery_") or normalized in {"watch observation", "snapshot_created"}:
+        return "signal--info"
+    return "signal--unknown"
+
+
+def _event_class(kind: str, detail: str) -> str:
+    normalized = f"{kind} {detail}".lower()
+    if "health_transition" in normalized:
+        return "event--health"
+    if "recovery_failed" in normalized:
+        return "event--recovery-failed"
+    if "recovery_succeeded" in normalized or "recovery_verified" in normalized:
+        return "event--recovery-ok"
+    if "watch" in normalized:
+        return "event--watch"
+    if "snapshot" in normalized:
+        return "event--snapshot"
+    return ""
 
 
 def _e(value: str) -> str:
