@@ -34,6 +34,8 @@ python -m asa_ops recover asa-local
 python -m asa_ops ops-report asa-local
 python -m asa_ops snapshot asa-local
 python -m asa_ops recovery-history asa-local
+python -m asa_ops demo-seed asa-demo
+python -m asa_ops ui
 python -m asa_ops replay-recovery .generated/asa-local/recoveries/<artifact>.json
 python -m asa_ops replay asa-local
 python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
@@ -60,6 +62,8 @@ python -m asa_ops replay-plan .generated/asa-local/plan-runs/<artifact>.json
 - `ops-report` renders a read-only consolidated operator report from persisted runtime truth.
 - `snapshot` materializes a point-in-time deterministic runtime snapshot under `.generated`.
 - `recovery-history` lists and filters persisted recovery execution artifacts.
+- `demo-seed` writes deterministic local demo Runtime Ledger artifacts without executing runtime or recovery actions.
+- `ui` starts a local read-only Runtime Ledger UI on `http://127.0.0.1:8080`.
 - `replay-recovery` reconstructs one persisted recovery execution without executing recovery.
 - `replay` renders persisted runtime history without executing server actions.
 - `replay-plan` renders one persisted plan artifact without executing server actions.
@@ -93,7 +97,7 @@ This is intentional:
 
 - No database
 - No plugins
-- No UI
+- No cloud UI or mutation dashboard
 - No multi-server orchestration
 - No AI agent layer
 - No complex log parsing
@@ -122,9 +126,28 @@ This is intentional:
 - `ops-report <profile_id>` summarizes current state, latest watch/contract/recovery, recent failures, trend summary, and deterministic next-step label without mutating runtime state.
 - `snapshot <profile_id>` writes an append-only materialized operational view under `.generated\<profile_id>\snapshots\` and updates that snapshot index only.
 - `recovery-history <profile_id>` lists persisted recovery outcomes with optional `--success`, `--verification`, and `--limit` filters.
+- `demo-seed <profile_id>` creates a deterministic local demo story under `.generated\<profile_id>\` for UI inspection only. It does not start a server, stop a server, execute recovery, poll, or run background work.
+- `ui` starts the stdlib-only local read-only Runtime Ledger UI. Open `http://127.0.0.1:8080` after startup.
 - `replay-recovery <artifact_path>` replays persisted recovery outcome, contract, and recovery events without touching runtime state.
 - `replay <profile_id>` renders the latest persisted plan artifact for a profile.
 - `replay-plan <artifact_path>` renders one persisted plan artifact.
+
+## Local Demo UI
+
+Seed a deterministic demo Runtime Ledger story, then open the local UI:
+
+```powershell
+python -m asa_ops demo-seed asa-demo
+python -m asa_ops ui
+```
+
+Open:
+
+```text
+http://127.0.0.1:8080
+```
+
+The demo seed writes only local persisted artifacts under `.generated/asa-demo/`. It does not execute server start/stop, recovery, AI, polling, or orchestration.
 
 ## Plan Runner
 

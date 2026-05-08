@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from asa_ops.artifact_index import rebuild_index
 from asa_ops.cli import main
+from asa_ops.demo_seed import demo_seed
 from asa_ops.ops_report import ops_report
 from asa_ops.plan_runner import PlanRunFailed, run_plan
 from asa_ops.profile import Runtime, load_profile
@@ -1766,6 +1767,102 @@ class MinimalV0Tests(TestCase):
 
         self.assertEqual(error.exception.code, 405)
         self.assertEqual(before, after)
+
+    def test_demo_seed_creates_expected_artifact_structure(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.demo_seed.GENERATED_ROOT", generated_root):
+                output = demo_seed("asa-demo")
+
+            profile_root = generated_root / "asa-demo"
+            events = [json.loads(line) for line in (profile_root / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+            health = json.loads((profile_root / "health-state.json").read_text(encoding="utf-8"))
+            recovery_index = json.loads((profile_root / "recoveries" / "index.json").read_text(encoding="utf-8"))
+            snapshot_index = json.loads((profile_root / "snapshots" / "index.json").read_text(encoding="utf-8"))
+            watch_exists = (profile_root / "watch-observations" / "2026-05-07T10-04-05Z.json").exists()
+            contract_exists = (profile_root / "recovery-contracts" / "2026-05-07T10-04-08Z.json").exists()
+
+        self.assertIn("[demo-seed]", output)
+        self.assertEqual(health["state"], "READY")
+        self.assertEqual(
+            [event["event"] for event in events],
+            [
+                "server_started",
+                "server_ready",
+                "health_transition",
+                "server_stopped",
+                "health_transition",
+                "recovery_started",
+                "recovery_verified",
+                "health_transition",
+                "snapshot_created",
+            ],
+        )
+        self.assertTrue(watch_exists)
+        self.assertTrue(contract_exists)
+        self.assertEqual(recovery_index["artifacts"][0]["verification_result"], "recovery_succeeded")
+        self.assertEqual(snapshot_index["artifacts"][0]["current_state"], "healthy")
+        self.assertEqual(snapshot_index["artifacts"][0]["recommended_next_step"], "none")
+
+    def test_ui_renders_seeded_demo_data(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.demo_seed.GENERATED_ROOT", generated_root):
+                demo_seed("asa-demo")
+            html = render_ui("asa-demo", generated_root)
+            default_html = render_ui(None, generated_root)
+
+        self.assertIn("asa-demo", html)
+        self.assertIn("asa-demo", default_html)
+        self.assertIn("healthy", html)
+        self.assertIn("READY", html)
+        self.assertIn("none", html)
+        self.assertIn("recovery_succeeded", html)
+        self.assertIn("snapshot_created", html)
+        self.assertIn("restart_candidate", html)
+
+    def test_demo_seed_does_not_call_runtime_mutation_commands(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+            stdout = StringIO()
+
+            with patch("asa_ops.demo_seed.GENERATED_ROOT", generated_root):
+                with patch("asa_ops.cli.start_server") as start:
+                    with patch("asa_ops.cli.stop_server") as stop:
+                        with patch("asa_ops.cli.recover") as recover_command:
+                            with redirect_stdout(stdout):
+                                exit_code = main(["demo-seed", "asa-demo"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("[demo-seed]", stdout.getvalue())
+        start.assert_not_called()
+        stop.assert_not_called()
+        recover_command.assert_not_called()
+
+    def test_demo_seed_append_only_behavior(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = Path(temp_dir) / "generated"
+
+            with patch("asa_ops.demo_seed.GENERATED_ROOT", generated_root):
+                demo_seed("asa-demo")
+                demo_seed("asa-demo")
+
+            profile_root = generated_root / "asa-demo"
+            event_lines = (profile_root / "events.jsonl").read_text(encoding="utf-8").splitlines()
+            watch_artifacts = [path for path in (profile_root / "watch-observations").glob("*.json") if path.name != "index.json"]
+            recovery_artifacts = [path for path in (profile_root / "recoveries").glob("*.json") if path.name != "index.json"]
+            snapshot_artifacts = [path for path in (profile_root / "snapshots").glob("*.json") if path.name != "index.json"]
+            recovery_index = json.loads((profile_root / "recoveries" / "index.json").read_text(encoding="utf-8"))
+            snapshot_index = json.loads((profile_root / "snapshots" / "index.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(len(event_lines), 18)
+        self.assertEqual(len(watch_artifacts), 2)
+        self.assertEqual(len(recovery_artifacts), 2)
+        self.assertEqual(len(snapshot_artifacts), 2)
+        self.assertEqual(len(recovery_index["artifacts"]), 2)
+        self.assertEqual(len(snapshot_index["artifacts"]), 2)
 
     def test_run_plan_rejects_invalid_plan_file(self):
         with TemporaryDirectory() as temp_dir:

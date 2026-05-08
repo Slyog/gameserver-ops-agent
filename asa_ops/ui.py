@@ -52,13 +52,14 @@ def render_ui(
 ) -> str:
     root = GENERATED_ROOT if generated_root is None else generated_root
     profiles = _load_profiles(profiles_dir)
-    selected = profile_id if profile_id is not None else (profiles[0].id if profiles else None)
+    profile_ids = _profile_ids(profiles, root)
+    selected = profile_id if profile_id is not None else (profile_ids[0] if profile_ids else None)
     profile = next((candidate for candidate in profiles if candidate.id == selected), None)
 
     if profile is None:
-        model = _empty_model(selected or "UNKNOWN", root, profiles)
+        model = _generated_model(selected or "UNKNOWN", root, profile_ids)
     else:
-        model = _profile_model(profile, root, profiles)
+        model = _profile_model(profile, root, profile_ids)
     return _render_page(model)
 
 
@@ -106,12 +107,12 @@ class _RuntimeLedgerHandler(BaseHTTPRequestHandler):
         return
 
 
-def _profile_model(profile: ServerProfile, generated_root: Path, profiles: list[ServerProfile]) -> dict[str, object]:
+def _profile_model(profile: ServerProfile, generated_root: Path, profile_ids: list[str]) -> dict[str, object]:
     summary = ops_summary(profile, generated_root)
     profile_root = generated_root / profile.id
     return {
         "profile": profile.id,
-        "profiles": [candidate.id for candidate in profiles],
+        "profiles": profile_ids,
         "ops": summary,
         "timeline": _timeline_entries(profile_root),
         "recoveries": _recovery_entries(profile_root),
@@ -124,27 +125,20 @@ def _profile_model(profile: ServerProfile, generated_root: Path, profiles: list[
     }
 
 
-def _empty_model(profile_id: str, generated_root: Path, profiles: list[ServerProfile]) -> dict[str, object]:
+def _generated_model(profile_id: str, generated_root: Path, profile_ids: list[str]) -> dict[str, object]:
     profile_root = generated_root / profile_id
+    summary = _generated_ops_summary(profile_id, profile_root)
     return {
         "profile": profile_id,
-        "profiles": [profile.id for profile in profiles],
-        "ops": {
-            "current": {
-                "current_state": "UNKNOWN",
-                "latest_health": "UNKNOWN",
-                "process_running": "false",
-            },
-            "recent_history": {"trend_summary": "insufficient_history"},
-            "next_step": {"recommended_next_step": "manual_intervention"},
-        },
+        "profiles": profile_ids,
+        "ops": summary,
         "timeline": _timeline_entries(profile_root),
         "recoveries": _recovery_entries(profile_root),
         "snapshots": _snapshot_entries(profile_root),
         "overview": {
             "profile_name": profile_id,
             "artifact_counts": _artifact_counts(profile_root),
-            "latest_runtime_state": "UNKNOWN",
+            "latest_runtime_state": _value(_section(summary, "current"), "current_state"),
         },
     }
 
@@ -159,6 +153,88 @@ def _load_profiles(profiles_dir: Path) -> list[ServerProfile]:
         except ValueError:
             continue
     return profiles
+
+
+def _profile_ids(profiles: list[ServerProfile], generated_root: Path) -> list[str]:
+    ids = {profile.id for profile in profiles}
+    if generated_root.exists():
+        ids.update(path.name for path in generated_root.iterdir() if path.is_dir())
+    return sorted(ids)
+
+
+def _generated_ops_summary(profile_id: str, profile_root: Path) -> dict[str, object]:
+    latest_snapshot = _latest_indexed_or_artifact(profile_root / "snapshots", _snapshot_artifact_entry)
+    snapshot_payload = _snapshot_payload(profile_root / "snapshots", latest_snapshot)
+    current = _section(snapshot_payload, "current_runtime")
+    history = _section(snapshot_payload, "recent_history")
+    next_step = _section(snapshot_payload, "next_step")
+    watch = _latest_json(profile_root / "watch-observations")
+    contract = _section(_latest_json(profile_root / "recovery-contracts"), "contract")
+    recovery = _latest_indexed_or_artifact(profile_root / "recoveries", _recovery_artifact_entry)
+    health = _read_health_state(profile_root)
+
+    return {
+        "profile": profile_id,
+        "current": {
+            "current_state": _value(current, "current_state"),
+            "latest_health": health,
+            "process_running": _value(current, "process_running"),
+        },
+        "watch": {
+            "observed_state": _value(watch, "observed_state"),
+            "recommendation": _value(watch, "recommendation"),
+            "reason": _value(watch, "reason"),
+        },
+        "recovery_contract": {
+            "allowed_action": _value(contract, "allowed_action"),
+            "eligible": _value(contract, "eligible"),
+            "verification_required": _value(contract, "verification_required"),
+        },
+        "latest_recovery": {
+            "verification_result": _value(recovery, "verification_result"),
+            "success": _value(recovery, "success"),
+            "health_after": _value(recovery, "health_after"),
+        },
+        "recent_history": {
+            "recent_failures": _value(history, "recent_failures"),
+            "success_rate_last_5": _value(history, "success_rate_last_5"),
+            "trend_summary": _value(history, "trend_summary"),
+        },
+        "next_step": {
+            "recommended_next_step": _value(next_step, "recommended_next_step"),
+        },
+    }
+
+
+def _latest_indexed_or_artifact(directory: Path, artifact_reader) -> dict[str, object]:
+    entries = _index_or_artifacts(directory, artifact_reader)
+    if entries:
+        return entries[0]
+    return {}
+
+
+def _snapshot_payload(snapshots_dir: Path, entry: dict[str, object]) -> dict[str, object]:
+    artifact = entry.get("artifact")
+    if not isinstance(artifact, str) or not artifact:
+        return {}
+    path = snapshots_dir / artifact
+    if not path.exists():
+        return {}
+    return _read_json(path)
+
+
+def _latest_json(directory: Path) -> dict[str, object]:
+    artifacts = _json_artifacts(directory)
+    if artifacts:
+        return artifacts[0]
+    return {}
+
+
+def _read_health_state(profile_root: Path) -> str:
+    state_path = profile_root / "health-state.json"
+    if not state_path.exists():
+        return "UNKNOWN"
+    return _value(_read_json(state_path), "state")
 
 
 def _timeline_entries(profile_root: Path) -> list[dict[str, str]]:

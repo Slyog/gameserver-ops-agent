@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 from .artifact_index import rebuild_index
+from .demo_seed import demo_seed
 from .ops_report import ops_report
 from .plan_runner import PlanRunFailed, run_plan
 from .profile import load_profile
@@ -79,6 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     ui_parser = subparsers.add_parser("ui")
     ui_parser.add_argument("--port", type=int, default=8080)
+
+    demo_seed_parser = subparsers.add_parser("demo-seed")
+    demo_seed_parser.add_argument("profile_id")
 
     return parser
 
@@ -194,6 +198,10 @@ def main(argv: list[str] | None = None) -> int:
             serve_ui(port=args.port)
         except ValueError as exc:
             parser.exit(1, f"{exc}\n")
+        return 0
+
+    if args.command == "demo-seed":
+        print(demo_seed(args.profile_id))
         return 0
 
     if args.command == "doctor":
