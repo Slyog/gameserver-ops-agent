@@ -238,11 +238,14 @@ def _read_health_state(profile_root: Path) -> str:
 
 
 def _timeline_entries(profile_root: Path) -> list[dict[str, str]]:
-    entries = []
-    entries.extend(_event_entries(profile_root / "events.jsonl"))
-    entries.extend(_watch_entries(profile_root / "watch-observations"))
-    entries.extend(_recovery_timeline_entries(profile_root / "recoveries"))
-    entries.extend(_snapshot_timeline_entries(profile_root / "snapshots"))
+    entries = _dedupe_timeline_entries(
+        [
+            *_event_entries(profile_root / "events.jsonl"),
+            *_recovery_timeline_entries(profile_root / "recoveries"),
+            *_snapshot_timeline_entries(profile_root / "snapshots"),
+            *_watch_entries(profile_root / "watch-observations"),
+        ]
+    )
     return sorted(entries, key=lambda entry: (entry["timestamp"], entry["kind"], entry["detail"]), reverse=True)
 
 
@@ -260,7 +263,17 @@ def _event_entries(path: Path) -> list[dict[str, str]]:
             detail = f"{event}: {_value(data, 'from')} -> {_value(data, 'to')}"
         elif event in {"recovery_started", "recovery_verified", "recovery_failed"}:
             detail = f"{event}: {_value(data, 'verification_result')}"
-        entries.append({"timestamp": _value(data, "timestamp"), "kind": event, "detail": detail})
+        entries.append(
+            {
+                "timestamp": _value(data, "timestamp"),
+                "kind": event,
+                "detail": detail,
+                "source": "events",
+                "snapshot_id": _value(data, "snapshot_id"),
+                "recovery_id": _value(data, "recovery_id"),
+                "verification_result": _value(data, "verification_result"),
+            }
+        )
     return entries
 
 
@@ -270,6 +283,7 @@ def _watch_entries(directory: Path) -> list[dict[str, str]]:
             "timestamp": _value(data, "timestamp"),
             "kind": "watch observation",
             "detail": f"{_value(data, 'observed_state')} / {_value(data, 'recommendation')}",
+            "source": "watch",
         }
         for data in _json_artifacts(directory)
     ]
@@ -284,6 +298,9 @@ def _recovery_timeline_entries(directory: Path) -> list[dict[str, str]]:
                 "timestamp": _value(data, "timestamp"),
                 "kind": verification if verification != "UNKNOWN" else "recovery",
                 "detail": f"{_value(data, 'executed_action')} -> {verification}",
+                "source": "recovery",
+                "recovery_id": _value(data, "recovery_id"),
+                "verification_result": verification,
             }
         )
     return entries
@@ -297,9 +314,49 @@ def _snapshot_timeline_entries(directory: Path) -> list[dict[str, str]]:
                 "timestamp": _value(data, "timestamp"),
                 "kind": "snapshot_created",
                 "detail": _value(data, "snapshot_id"),
+                "source": "snapshot",
+                "snapshot_id": _value(data, "snapshot_id"),
             }
         )
     return entries
+
+
+def _dedupe_timeline_entries(entries: list[dict[str, str]]) -> list[dict[str, str]]:
+    seen = set()
+    deduped = []
+    for entry in entries:
+        key = _timeline_dedupe_key(entry)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(entry)
+    return deduped
+
+
+def _timeline_dedupe_key(entry: dict[str, str]) -> tuple[str, ...]:
+    kind = _value(entry, "kind")
+    timestamp = _value(entry, "timestamp")
+    detail = _value(entry, "detail")
+    snapshot_id = _value(entry, "snapshot_id")
+    recovery_id = _value(entry, "recovery_id")
+    verification = _value(entry, "verification_result")
+    if kind == "snapshot_created":
+        return ("snapshot_created", timestamp)
+    if kind in {"recovery_started", "recovery_verified", "recovery_failed"} or kind.startswith("recovery_"):
+        semantic_result = _recovery_semantic_result(kind, verification, detail)
+        if recovery_id != "UNKNOWN":
+            return ("recovery", timestamp, recovery_id, semantic_result)
+        return ("recovery", timestamp, semantic_result)
+    return (kind, timestamp, detail)
+
+
+def _recovery_semantic_result(kind: str, verification: str, detail: str) -> str:
+    if verification != "UNKNOWN":
+        return verification
+    for value in ("recovery_succeeded", "recovery_failed", "recovery_started"):
+        if value in kind or value in detail:
+            return value
+    return kind
 
 
 def _recovery_entries(profile_root: Path) -> list[dict[str, str]]:

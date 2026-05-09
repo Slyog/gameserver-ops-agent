@@ -28,7 +28,7 @@ from asa_ops.server import doctor_profile, events_file_path, game_user_settings_
 from asa_ops.snapshot import create_snapshot
 from asa_ops.stats import runtime_statistics
 from asa_ops.trends import runtime_trends
-from asa_ops.ui import create_ui_server, render_ui
+from asa_ops.ui import _timeline_entries, create_ui_server, render_ui
 from asa_ops.watch import watch_once
 
 
@@ -1766,6 +1766,54 @@ class MinimalV0Tests(TestCase):
             after = _file_contents(generated_root)
 
         self.assertEqual(error.exception.code, 405)
+        self.assertEqual(before, after)
+
+    def test_ui_timeline_suppresses_duplicate_snapshot_created(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_timeline_dedup_state(temp_dir)
+
+            entries = _timeline_entries(generated_root / "asa-local")
+
+        snapshot_entries = [entry for entry in entries if entry["kind"] == "snapshot_created"]
+        self.assertEqual(len(snapshot_entries), 1)
+        self.assertEqual(snapshot_entries[0]["source"], "events")
+
+    def test_ui_timeline_suppresses_duplicate_recovery_event(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_timeline_dedup_state(temp_dir)
+
+            entries = _timeline_entries(generated_root / "asa-local")
+
+        recovery_entries = [
+            entry
+            for entry in entries
+            if entry.get("recovery_id") == "recovery-1" and entry.get("verification_result") == "recovery_succeeded"
+        ]
+        self.assertEqual(len(recovery_entries), 1)
+        self.assertEqual(recovery_entries[0]["source"], "events")
+
+    def test_ui_timeline_keeps_unique_events_after_deduplication(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_timeline_dedup_state(temp_dir)
+
+            entries = _timeline_entries(generated_root / "asa-local")
+            kinds = [entry["kind"] for entry in entries]
+
+        self.assertIn("server_started", kinds)
+        self.assertIn("watch observation", kinds)
+        self.assertIn("snapshot_created", kinds)
+        self.assertIn("recovery_verified", kinds)
+
+    def test_ui_timeline_deduplication_does_not_mutate_persistence(self):
+        with TemporaryDirectory() as temp_dir:
+            generated_root = _write_timeline_dedup_state(temp_dir)
+            before = _file_contents(generated_root)
+
+            _timeline_entries(generated_root / "asa-local")
+            render_ui("asa-local", generated_root)
+
+            after = _file_contents(generated_root)
+
         self.assertEqual(before, after)
 
     def test_demo_seed_creates_expected_artifact_structure(self):
@@ -3713,6 +3761,100 @@ def _write_ui_state(temp_dir):
                         "current_state": "stopped",
                         "trend_summary": "stable",
                         "recommended_next_step": "supervised_recover_available",
+                    }
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return generated_root
+
+
+def _write_timeline_dedup_state(temp_dir):
+    generated_root = Path(temp_dir) / "generated"
+    profile_root = generated_root / "asa-local"
+    profile_root.mkdir(parents=True)
+    (profile_root / "health-state.json").write_text('{"state":"READY"}\n', encoding="utf-8")
+    (profile_root / "events.jsonl").write_text(
+        "\n".join(
+            [
+                '{"event":"server_started","profile":"asa-local","timestamp":"2026-05-06T01:01:00Z"}',
+                '{"event":"recovery_verified","profile":"asa-local","timestamp":"2026-05-06T01:02:00Z","recovery_id":"recovery-1","contract_id":"contract-1","verification_result":"recovery_succeeded"}',
+                '{"event":"snapshot_created","profile":"asa-local","timestamp":"2026-05-06T01:03:00Z","snapshot_id":"snapshot-1"}',
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    watch_dir = profile_root / "watch-observations"
+    watch_dir.mkdir()
+    (watch_dir / "2026-05-06T01-01-30Z.json").write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-05-06T01:01:30Z",
+                "profile": "asa-local",
+                "observed_state": "healthy",
+                "recommendation": "none",
+                "reason": "unique watch observation",
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    recoveries = profile_root / "recoveries"
+    recoveries.mkdir()
+    recovery = {
+        "recovery_id": "recovery-1",
+        "timestamp": "2026-05-06T01:02:00Z",
+        "contract_id": "contract-1",
+        "executed_action": "restart_once",
+        "verification_result": "recovery_succeeded",
+        "success": True,
+        "reason": "duplicate recovery artifact",
+        "health_after": "READY",
+    }
+    (recoveries / "2026-05-06T01-02-00Z.json").write_text(json.dumps(recovery, indent=2) + "\n", encoding="utf-8")
+    (recoveries / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:04:00Z",
+                "artifacts": [_recovery_index_entry("2026-05-06T01-02-00Z.json", recovery)],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    snapshots = profile_root / "snapshots"
+    snapshots.mkdir()
+    snapshot = {
+        "metadata": {
+            "snapshot_id": "snapshot-1",
+            "timestamp": "2026-05-06T01:03:00Z",
+            "profile": "asa-local",
+        },
+        "current_runtime": {"current_state": "healthy"},
+        "recent_history": {"trend_summary": "stable"},
+        "next_step": {"recommended_next_step": "none"},
+    }
+    (snapshots / "2026-05-06T01-03-00Z.json").write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+    (snapshots / "index.json").write_text(
+        json.dumps(
+            {
+                "profile": "asa-local",
+                "generated_at": "2026-05-06T01:04:00Z",
+                "artifacts": [
+                    {
+                        "artifact": "2026-05-06T01-03-00Z.json",
+                        "snapshot_id": "snapshot-1",
+                        "timestamp": "2026-05-06T01:03:00Z",
+                        "current_state": "healthy",
+                        "trend_summary": "stable",
+                        "recommended_next_step": "none",
                     }
                 ],
             },
